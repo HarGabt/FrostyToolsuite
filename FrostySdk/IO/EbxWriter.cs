@@ -332,25 +332,23 @@ namespace FrostySdk.IO
                 for (int i = 0; i < arrays.Count; i++)
                 {
                     EbxArray array = arrays[i];
-                    if (array.Count > 0)
+
+                    Write(array.Count);
+
+                    array.Offset = (uint)(Position - offset);
+
+                    Write(arrayData[i]);
+                    if (i != arrays.Count - 1)
                     {
-
-                        Write(array.Count);
-
-                        array.Offset = (uint)(Position - offset);
-
-                        Write(arrayData[i]);
-                        if (i != arrays.Count - 1)
-                        {
-                            Write(0x00);
-                        }
-
-                        WritePadding(16);
-                        Position -= 4;
-
-                        arrays[i] = array;
+                        Write(0x00);
                     }
+
+                    WritePadding(16);
+                    Position -= 4;
+
+                    arrays[i] = array;
                 }
+                Position += 4;
                 WritePadding(16);
             }
 

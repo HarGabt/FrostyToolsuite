@@ -609,9 +609,17 @@ namespace FrostySdk.IO
                 return new EbxReaderRiff(inStream, fs, true);
             }
 
-            return ProfilesLibrary.EbxVersion == 4
-                ? new EbxReaderV2(inStream, fs, true)
-                : new EbxReader(inStream, true);
+            if (ProfilesLibrary.EbxVersion == 4)
+            {
+                // [Editor fix] 1.0.6.x projects stored the older layout with its own type tables
+                if (projectVersion < RiffProjectFormatVersion && HasEmbeddedTypeDescriptors(inStream))
+                    return new EbxReader(inStream);
+
+                return new EbxReaderV2(inStream, fs, true);
+            }
+
+            // [Editor fix] the passthru constructor skipped the header, so DAI/MEA projects reopened with no edits
+            return new EbxReader(inStream);
         }
 
         private static EbxVersion PeekVersion(Stream stream)
