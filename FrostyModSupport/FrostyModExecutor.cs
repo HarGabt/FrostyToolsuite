@@ -2433,15 +2433,6 @@ namespace Frosty.ModSupport
             }
             CopyFileIfRequired(m_fs.BasePath + "user.cfg", modDataPath + "user.cfg");
 
-            // Dead Space dataPath argument workaround using ThirteenAG's Ultimate ASI Loader's FileLoader function
-            // спасибо, деда
-
-            if (ProfilesLibrary.IsLoaded(ProfileVersion.DeadSpace))
-            {
-                CopyFileIfRequired("ThirdParty/winmm.dll", m_fs.BasePath + "winmm.dll");
-                CopyFileIfRequired("ThirdParty/global.ini", m_fs.BasePath + "global.ini");
-            }
-
             // FIFA games require a fifaconfig workaround
             if (ProfilesLibrary.IsLoaded(ProfileVersion.Fifa17,
                 ProfileVersion.Fifa18,
@@ -2462,12 +2453,13 @@ namespace Frosty.ModSupport
             Logger.Log("Launching Game");
 
             // Dead Space doesn't give any fucks about -dataPath argument, thank to dolboyobs from Motive Studios
-            // so we use winmm.dll to workaround this shit by overwriting some of them files and making the game load them
+            // so we workaround this shit by putting game's executable and DLLs into modpack and making the game start from there
             // Քունեմ լավդ
             if (ProfilesLibrary.IsLoaded(ProfileVersion.DeadSpace))
             {
-                // run the game executable without arguments, since we don't need them for this game
-                ExecuteProcess($"{m_fs.BasePath + ProfilesLibrary.ProfileName}.exe");
+                string moddedExecutable = PrepareEnvironmentInModData(m_fs.BasePath, modDataPath);
+                App.Logger.Log($"Launching Dead Space from its ModData folder: \"{moddedExecutable}\" {additionalArgs}");
+                ExecuteProcess(moddedExecutable, additionalArgs);
             }
             else try
             {
@@ -2498,6 +2490,51 @@ namespace Frosty.ModSupport
             return 0;
         }
 
+        private const string DeadSpaceSteamAppId = "1693980";
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CreateHardLink(string fileName, string existingFileName, IntPtr securityAttributes);
+
+        // hard link to the exe and its DLLs, make fresh each launch so a game update is picked up
+        private static string PrepareEnvironmentInModData(string basePath, string modDataPath)
+        {
+            List<string> files = new List<string> { $"{ProfilesLibrary.ProfileName}.exe" };
+            files.AddRange(Directory.EnumerateFiles(basePath, "*.dll").Select(Path.GetFileName));
+            if (Directory.Exists(Path.Combine(basePath, "x64")))
+                files.AddRange(Directory.EnumerateFiles(Path.Combine(basePath, "x64"), "*.dll").Select(f => Path.Combine("x64", Path.GetFileName(f))));
+
+            // a folder link here would put the DLLs into the game's own x64 folder
+            DirectoryInfo x64Folder = new DirectoryInfo(Path.Combine(modDataPath, "x64"));
+            if (x64Folder.Exists && x64Folder.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                x64Folder.Delete(false);
+
+            foreach (string file in files)
+            {
+                string source = Path.Combine(basePath, file);
+                string link = Path.Combine(modDataPath, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(link));
+
+                FileInfo existing = new FileInfo(link);
+                if (existing.Exists)
+                {
+                    if (existing.Attributes.HasFlag(FileAttributes.ReadOnly))
+                        existing.Attributes &= ~FileAttributes.ReadOnly;
+                    existing.Delete();
+                }
+
+                if (!CreateHardLink(link, source, IntPtr.Zero))
+                {
+                    App.Logger.Log($"Could not link {file} into ModData (error {Marshal.GetLastWin32Error()}), copying it instead");
+                    File.Copy(source, link, true);
+                }
+            }
+
+            // stop Steam API from restarting the game from its root folder
+            if (File.Exists(Path.Combine(basePath, "steam_api64.dll")))
+                File.WriteAllText(Path.Combine(modDataPath, "steam_appid.txt"), DeadSpaceSteamAppId);
+
+            return Path.Combine(modDataPath, $"{ProfilesLibrary.ProfileName}.exe");
+        }
         private void KillEADesktop()
         {
             foreach (Process process in Process.GetProcessesByName("EADesktop"))
