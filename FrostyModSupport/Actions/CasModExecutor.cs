@@ -1767,6 +1767,8 @@ namespace Frosty.ModSupport
 
                 FileInfo fi = new FileInfo(parent.m_fs.BasePath + parent.m_modDirName + "\\" + parent.m_patchPath + "\\" + catName + "\\cas_" + casFileIndex.ToString("D2") + ".cas");
                 Directory.CreateDirectory(fi.DirectoryName);
+                if (fi.Exists && fi.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    fi.Delete();
 
                 return new NativeWriter(new FileStream(fi.FullName, FileMode.Create));
             }
