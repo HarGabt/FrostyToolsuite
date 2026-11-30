@@ -414,8 +414,6 @@ namespace FrostySdk.Resources
 
         public void CalculateMipData(byte inMipCount, int blockSize, bool isCompressed, uint dataSize)
         {
-            if (isCompressed)
-                blockSize /= 4;
 
             MipCount = inMipCount;
 
@@ -423,22 +421,16 @@ namespace FrostySdk.Resources
             int currentHeight = Height;
             int currentDepth = Depth;
 
-            int minSize = (isCompressed) ? 4 : 1;
             for (int i = 0; i < MipCount; i++)
             {
-                int pitch = (isCompressed)
-                    ? (Math.Max(1, ((currentWidth + 3) / 4)) * blockSize)
-                    : ((currentWidth * blockSize + 7) / 8);
-
-                MipSizes[i] = (uint)(pitch * currentHeight);
+                MipSizes[i] = isCompressed
+                    ? (uint)(Math.Max(1, (currentWidth + 3) / 4) * Math.Max(1, (currentHeight + 3) / 4) * blockSize)
+                    : (uint)(((currentWidth * blockSize + 7) / 8) * currentHeight);
                 if (Type == TextureType.TT_3d)
                     MipSizes[i] *= (uint)currentDepth;
 
-                currentWidth >>= 1;
-                currentHeight >>= 1;
-
-                currentHeight = (currentHeight < minSize) ? minSize : currentHeight;
-                currentWidth = (currentWidth < minSize) ? minSize : currentWidth;
+                currentWidth = Math.Max(1, currentWidth >> 1);
+                currentHeight = Math.Max(1, currentHeight >> 1);
             }
 
             if (MipCount == 1)

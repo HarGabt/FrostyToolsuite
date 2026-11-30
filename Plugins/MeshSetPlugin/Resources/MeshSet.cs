@@ -1,14 +1,16 @@
-﻿using System;
-using System.Collections.Generic;
-using System.IO;
+﻿using FrostySdk;
 using FrostySdk.IO;
 using FrostySdk.Managers;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
-using FrostySdk;
 using FrostySdk.Managers.Entries;
 using FrostySdk.Resources;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Windows.Media.Media3D;
 
 namespace MeshSetPlugin.Resources
 {
@@ -1164,6 +1166,8 @@ namespace MeshSetPlugin.Resources
     #region -- Lod --
     public class MeshSetLod
     {
+        internal const int InlineDataAlignment = 16;
+
         [StructLayout(LayoutKind.Explicit)]
         struct IndexBufferFormatStruct
         {
@@ -1192,6 +1196,7 @@ namespace MeshSetPlugin.Resources
         public uint VertexBufferSize { get => m_vertexBufferSize; set => m_vertexBufferSize = value; }
         public int AdjacencyBufferSize => m_adjacencyBufferSize;
         public Guid ChunkId { get => m_chunkId; set => m_chunkId = value; }
+        internal long ChunkIdOffset { get; private set; }
         public string FullName
         {
             get { return m_shaderDebugName; }
@@ -1379,6 +1384,7 @@ namespace MeshSetPlugin.Resources
                 }
             }
 
+            ChunkIdOffset = reader.Position;
             m_chunkId = reader.ReadGuid();
             m_inlineDataOffset = reader.ReadUInt();
 
@@ -1646,10 +1652,7 @@ namespace MeshSetPlugin.Resources
             if (m_chunkId == Guid.Empty)
             {
                 m_inlineData = reader.ReadBytes((int)(m_vertexBufferSize + m_indexBufferSize));
-                while (reader.Position % 16 != 0)
-                {
-                    reader.Position++;
-                }
+                reader.Pad(InlineDataAlignment);
             }
         }
 
@@ -1676,10 +1679,11 @@ namespace MeshSetPlugin.Resources
         internal void PreProcess(MeshContainer meshContainer, ref uint inInlineDataOffset)
         {
             m_inlineDataOffset = 0xFFFFFFFF;
-            if (m_inlineData != null)
+            if (m_chunkId == Guid.Empty && m_inlineData != null)
             {
                 m_inlineDataOffset = inInlineDataOffset;
-                inInlineDataOffset += (uint)m_inlineData.Length;
+                uint length = (uint)m_inlineData.Length;
+                inInlineDataOffset = checked(inInlineDataOffset + ((length + InlineDataAlignment - 1) & ~(uint)(InlineDataAlignment - 1)));
             }
 
             meshContainer.AddRelocArray("SECTION", m_sections.Count, m_sections);
@@ -1946,6 +1950,7 @@ namespace MeshSetPlugin.Resources
         private short m_shaderDrawOrderSubOrder;
         private uint m_deadSpaceUnknownUInt;
         private List<MeshSetLod> m_lods = new List<MeshSetLod>();
+        private long m_payloadPrefixLength;
 
         private ushort m_unknownUShort;
         private ushort[] m_lodSectionsIndexStart = new ushort[6];
@@ -1969,6 +1974,18 @@ namespace MeshSetPlugin.Resources
 
         public MeshSet()
         {
+        }
+
+        /// <summary>Returns streamed chunk IDs and their byte offsets in the original RES payload.</summary>
+        public IEnumerable<(long Offset, Guid Id)> EnumerateStreamedChunkReferences()
+        {
+            foreach (MeshSetLod lod in m_lods)
+            {
+                if (lod.ChunkId != Guid.Empty)
+                {
+                    yield return (m_payloadPrefixLength + lod.ChunkIdOffset, lod.ChunkId);
+                }
+            }
         }
 
         // Return a stream that excludes the first 0x10 bytes, so the offsets encountered during reading don't need
@@ -2005,10 +2022,16 @@ namespace MeshSetPlugin.Resources
         public override void Read(NativeReader reader, AssetManager am, ResAssetEntry entry, ModifiedResource modifiedData)
         {
             base.Read(reader, am, entry, modifiedData);
+            try
+            {
+                resMeta = entry.ModifiedEntry?.ResMeta ?? resMeta;
+            }
+            catch { }
 
             using (var trimmedStream = TrimIfNeeded(reader.BaseStream, out m_trimmedHeaderBytes))
             using (NativeReader innerReader = new NativeReader(trimmedStream))
             {
+                m_payloadPrefixLength = reader.Length - innerReader.Length;
                 /*using (FileStream fileStream = new FileStream(@"E:/" + entry.Filename, FileMode.Create, FileAccess.Write))
                 {
                     fileStream.Write(m_trimmedHeaderBytes, 0, m_trimmedHeaderBytes.Length);
@@ -2311,7 +2334,7 @@ namespace MeshSetPlugin.Resources
                     if (lod.ChunkId == Guid.Empty)
                     {
                         writer.Write(lod.InlineData);
-                        writer.WritePadding(16);
+                        writer.WritePadding(MeshSetLod.InlineDataAlignment);
                     }
                 }
                 inlineDataSize = (uint)(writer.Position - startInlineRelocPos);

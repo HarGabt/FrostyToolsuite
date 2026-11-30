@@ -412,15 +412,20 @@ namespace TexturePlugin
                             }
 
                             GetPixelFormat(header, out string pixelFormat, out TextureFlags baseFlags);
+                            bool isBlockCompressed = TextureUtils.IsCompressedFormat(pixelFormat);
+                            int mipCount = header.dwMipMapCount == 0 ? 1 : header.dwMipMapCount;
 
                             // make sure texture mip maps can be generated
-                            if (TextureUtils.IsCompressedFormat(pixelFormat) && m_textureAsset.MipCount > 1)
+                            if (!bFailed && (header.dwWidth is <= 0 or > ushort.MaxValue ||
+                                header.dwHeight is <= 0 or > ushort.MaxValue || mipCount < 1 || mipCount > m_textureAsset.MipSizes.Length))
                             {
-                                if (header.dwWidth % 4 != 0 || header.dwHeight % 4 != 0)
-                                {
-                                    errorMsg = "Texture width/height must be divisible by 4 for compressed formats requiring mip maps";
-                                    bFailed = true;
-                                }
+                                errorMsg = "The DDS has invalid dimensions or mip count.";
+                                bFailed = true;
+                            }
+                            if (!bFailed && isBlockCompressed && !IsBlockAligned(header.dwWidth, header.dwHeight))
+                            {
+                                errorMsg = "Block-compressed texture width and height must both be multiples of 4.";
+                                bFailed = true;
                             }
 
                             if (!bFailed)
@@ -445,17 +450,14 @@ namespace TexturePlugin
                                     depth = (ushort)header.dwDepth;
 
                                 Texture newTextureAsset = new Texture(m_textureAsset.Type, pixelFormat, (ushort)header.dwWidth, (ushort)header.dwHeight, depth, m_textureAsset.Version, m_textureAsset.ResourceMeta) { FirstMip = m_textureAsset.FirstMip };
-                                if (header.dwMipMapCount <= m_textureAsset.FirstMip)
-                                    newTextureAsset.FirstMip = 0;
 
                                 newTextureAsset.TextureGroup = m_textureAsset.TextureGroup;
-                                newTextureAsset.CalculateMipData((byte)header.dwMipMapCount, TextureUtils.GetFormatBlockSize(pixelFormat), TextureUtils.IsCompressedFormat(pixelFormat), (uint)buffer.Length);
-                                newTextureAsset.Flags = baseFlags;
 
                                 // just copy old flags (minus gamma) to new texture
                                 TextureFlags oldFlags = m_textureAsset.Flags & ~(TextureFlags.SrgbGamma);
-                                newTextureAsset.Flags |= oldFlags;
-								
+                                ConfigureImportedMipData(newTextureAsset, (byte)mipCount, TextureUtils.GetFormatBlockSize(pixelFormat),
+                                    isBlockCompressed, (uint)buffer.Length, baseFlags | oldFlags);
+
                                 // Veilguard
                                 newTextureAsset.Unknown4 = m_textureAsset.Unknown4;
                                 newTextureAsset.Unknown5 = m_textureAsset.Unknown5;
@@ -551,6 +553,33 @@ namespace TexturePlugin
                 
                 logger.Log(message);
             }
+        }
+
+        private static bool IsBlockAligned(int width, int height) => width >= 4 && height >= 4 && (width % 4) == 0 && (height % 4) == 0;
+
+        private static void ConfigureImportedMipData(Texture texture, byte mipCount, int blockSize, bool isBlockCompressed,
+            uint dataSize, TextureFlags flags)
+        {
+            if (texture.FirstMip >= mipCount)
+                texture.FirstMip = 0;
+
+            if (isBlockCompressed && (flags & TextureFlags.OnDemandLoaded) == 0)
+            {
+                // Streamed mips can become standalone GPU textures. Keep the full chain resident when it has
+                // no mips to drop or contains a level that cannot be the base of a block-compressed texture.
+                bool keepResident = mipCount == 1;
+                for (int mip = 1; mip < mipCount && !keepResident; mip++)
+                    keepResident = !IsBlockAligned(texture.Width >> mip, texture.Height >> mip);
+
+                if (keepResident)
+                {
+                    texture.FirstMip = 0;
+                    flags = (flags & ~(TextureFlags.Streaming | TextureFlags.StreamingAlways)) | TextureFlags.NoSkipmip;
+                }
+            }
+
+            texture.CalculateMipData(mipCount, blockSize, isBlockCompressed, dataSize);
+            texture.Flags = flags;
         }
 
         private void UpdateControls()

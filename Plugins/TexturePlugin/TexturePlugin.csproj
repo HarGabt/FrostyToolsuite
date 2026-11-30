@@ -3,6 +3,7 @@
     <Configurations>Developer - Debug;Release - Alpha;Release - Beta;Release - Final</Configurations>
     <Platforms>x64</Platforms>
     <TargetFrameworks>net48</TargetFrameworks>
+	<LangVersion>9.0</LangVersion>
     <AssemblyTitle>TexturePlugin</AssemblyTitle>
     <Product>TexturePlugin</Product>
     <Copyright>Copyright ©  2020</Copyright>

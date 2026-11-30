@@ -478,6 +478,12 @@ namespace MeshSetPlugin.Render
                                     vertex.Tangent = new Vector4(reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat(), 1.0f);
                                     vertex.Bitangent.W = reader.ReadFloat();
                                 }
+                                else if (element.Format == VertexElementFormat.Half4 || element.Format == VertexElementFormat.Float4)
+                                {
+                                    vertex.Tangent.X = -vertex.Tangent.X;
+                                    vertex.Tangent.Y = -vertex.Tangent.Y;
+                                    vertex.Tangent.Z = -vertex.Tangent.Z;
+                                }
                                 else
                                 {
                                     vertex.Bitangent.W = (element.Format == VertexElementFormat.Float)
