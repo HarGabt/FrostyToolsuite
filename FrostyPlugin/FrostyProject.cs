@@ -100,13 +100,32 @@ namespace Frosty.Core
             filename = inFilename;
 
             ulong magic = 0;
-            using (NativeReader reader = new NativeReader(new FileStream(inFilename, FileMode.Open, FileAccess.Read)))
+            using (NativeReader reader = new ProjectReader(new FileStream(inFilename, FileMode.Open, FileAccess.Read)))
             {
                 magic = reader.ReadULong();
                 if (magic == Magic)
                     return InternalLoad(reader);
             }
             return LegacyLoad(inFilename);
+        }
+
+        // set when a project could not be read to the end
+        public string LoadError { get; private set; }
+
+        // NativeReader hands back stale bytes past the end of the file, which made a bad project load forever
+        private class ProjectReader : NativeReader
+        {
+            public ProjectReader(Stream inStream)
+                : base(inStream)
+            {
+            }
+
+            protected override void FillBuffer(int numBytes)
+            {
+                if (stream.Position + numBytes > streamLength)
+                    throw new EndOfStreamException("the file ends too early");
+                base.FillBuffer(numBytes);
+            }
         }
 
         public void Save(string overrideFilename = "", bool updateDirtyState = true)
@@ -620,7 +639,8 @@ namespace Frosty.Core
                 App.AssetManager.Reset();
             }
 
-            FrostyTaskWindow.Show("Loading Project", "", (task) =>
+            bool assetsLoaded = false;
+            FrostyTaskCallback load = (task) =>
             {
                 task.Update(filename);
 
@@ -904,6 +924,8 @@ namespace Frosty.Core
 
                 // chunks
                 numItems = reader.ReadInt();
+                // 1.0.6.3 also wrote format 14, with a different chunk layout
+                bool oldChunkLayout = version == 14 && IsOldChunkLayout(reader, numItems);
                 for (int i = 0; i < numItems; i++)
                 {
                     Guid id = reader.ReadGuid();
@@ -922,7 +944,7 @@ namespace Frosty.Core
                         }
                     }
 
-                    if (version > 13)
+                    if (version > 13 && !oldChunkLayout)
                     {
                         int length = reader.ReadInt();
                         for (int j = 0; j < length; j++)
@@ -946,8 +968,8 @@ namespace Frosty.Core
                     bool addToChunkBundles = false;
                     string userData = "";
                     byte[] data = null;
-					
-                    if (version > 15)
+
+                    if (version > 15 || oldChunkLayout)
                     {
                         firstMip = reader.ReadInt();
                         h32 = reader.ReadInt();
@@ -965,7 +987,7 @@ namespace Frosty.Core
                         rangeStart = reader.ReadUInt();
                         rangeEnd = reader.ReadUInt();
 
-                        if (version < 16)
+                        if (version < 16 && !oldChunkLayout)
                         {
                             firstMip = reader.ReadInt();
                             h32 = reader.ReadInt();
@@ -1045,6 +1067,7 @@ namespace Frosty.Core
                 }
 
                 // custom actions
+                assetsLoaded = true;
                 numItems = reader.ReadInt();
                 for (int i = 0; i < numItems; i++)
                 {
@@ -1063,9 +1086,100 @@ namespace Frosty.Core
                     if (version < 12)
                         break;
                 }
+            };
+
+            FrostyTaskWindow.Show("Loading Project", "", (task) =>
+            {
+                try
+                {
+                    load(task);
+                }
+                catch (Exception e)
+                {
+                    // a custom action list that ends early keeps the assets, as before
+                    if (!(assetsLoaded && e is EndOfStreamException))
+                        LoadError = e.Message;
+                }
             });
 
+            if (LoadError != null)
+            {
+                // drop what was read so far
+                App.AssetManager.Reset();
+                return false;
+            }
+
             return true;
+        }
+
+        // [Wrapper/workarounder for 1.0.6.3 projects] true when the chunk list parses as 1.0.6.x wrote it: firstMip and h32 first, no superbundle list
+        private static bool IsOldChunkLayout(NativeReader reader, int numItems)
+        {
+            long start = reader.Position;
+            long end = reader.Length;
+            bool ok = true;
+
+            bool Skip(long count)
+            {
+                if (count < 0 || reader.Position + count > end)
+                    return false;
+                reader.Position += count;
+                return true;
+            }
+            bool SkipString()
+            {
+                while (reader.Position < end)
+                {
+                    if (reader.ReadByte() == 0)
+                        return true;
+                }
+                return false;
+            }
+            bool SkipFlag() => reader.Position < end && reader.ReadByte() <= 1;
+
+            for (int i = 0; i < numItems && ok; i++)
+            {
+                ok = Skip(16) && reader.Position + 4 <= end;
+                if (!ok)
+                    break;
+
+                int numBundles = reader.ReadInt();
+                ok = numBundles >= 0;
+                for (int j = 0; j < numBundles && ok; j++)
+                    ok = SkipString();
+                if (!ok || reader.Position + 9 > end)
+                {
+                    ok = false;
+                    break;
+                }
+
+                int firstMip = reader.ReadInt();
+                reader.ReadInt();
+                byte isModified = reader.ReadByte();
+                if (firstMip < -1 || firstMip > 32 || isModified > 1)
+                    ok = false;
+                else if (isModified == 1)
+                    ok = Skip(36) && SkipFlag() && SkipString() && reader.Position + 4 <= end && Skip(reader.ReadInt());
+            }
+
+            // the custom action list has to follow: a small count, then a type name
+            if (ok)
+            {
+                ok = reader.Position + 4 <= end;
+                int numActions = ok ? reader.ReadInt() : 0;
+                ok = ok && numActions >= 0 && numActions <= 64;
+                if (ok && numActions > 0)
+                {
+                    int length = 0;
+                    byte c = 1;
+                    while (ok && reader.Position < end && (c = reader.ReadByte()) != 0)
+                        ok = char.IsLetterOrDigit((char)c) && ++length <= 64;
+                    ok = ok && c == 0 && length > 0;
+                }
+            }
+
+            reader.Position = start;
+            return ok;
         }
 
         private bool LegacyLoad(string inFilename)

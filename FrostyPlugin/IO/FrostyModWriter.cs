@@ -204,6 +204,12 @@ namespace Frosty.Core.IO
                     userData = entry.ModifiedEntry.UserData;
 
                     flags |= (byte)((entry.IsInline) ? 1 : 0);
+
+                    if (ProfilesLibrary.IsLoaded(ProfileVersion.NeedForSpeedHeat) && entry.ModifiedEntry.AddToChunkBundle)
+                    {
+                        flags |= 0x02;
+                        AddBundle("chunks");
+                    }
                 }
                 else
                 {

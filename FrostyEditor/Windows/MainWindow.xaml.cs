@@ -678,7 +678,19 @@ namespace FrostyEditor.Windows
             FrostyProject newProject = new FrostyProject();
             if (!newProject.Load(filename))
             {
-                if (ProfilesLibrary.DataVersion != newProject.gameVersion) //user loaded project for different game
+                if (newProject.LoadError != null)
+                {
+                    // [DAI fix] the load already reverted every open edit, so continue with a blank project
+                    App.Logger.LogError("Could not read project {0} ({1}). Nothing was loaded.", filename, newProject.LoadError);
+                    RemoveAllTabs();
+                    ResetItemsSources();
+                    m_project = new FrostyProject();
+                    UpdateWindowTitle();
+                    UpdateDiscordState();
+                    dataExplorer.ShowOnlyModified = false;
+                    legacyExplorer.ShowOnlyModified = false;
+                }
+                else if (ProfilesLibrary.DataVersion != newProject.gameVersion) //user loaded project for different game
                 {
                     App.Logger.LogWarning("Project {0} is not for {1}.", filename, ProfilesLibrary.DisplayName);
                 }
