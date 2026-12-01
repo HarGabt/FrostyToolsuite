@@ -639,6 +639,45 @@ namespace DuplicationPlugin
         }
     }
 
+    public class EnlightenDataExtension : DuplicateAssetExtension
+    {
+        public override string AssetType => "EnlightenDataAsset";
+
+        public override EbxAssetEntry DuplicateAsset(EbxAssetEntry entry, string newName, bool createNew, Type newType)
+        {
+            EbxAssetEntry newEntry = base.DuplicateAsset(entry, newName, createNew, newType);
+            EbxAsset newAsset = App.AssetManager.GetEbx(newEntry);
+            dynamic newRoot = newAsset.RootObject;
+
+            ResAssetEntry resEntry = App.AssetManager.GetResEntry(newRoot.DatabaseResource);
+            ResAssetEntry newResEntry = DuplicateRes(resEntry, newEntry.Name, ResourceType.EnlightenDatabase);
+
+            newRoot.DatabaseResource = newResEntry.ResRid;
+            newEntry.LinkAsset(newResEntry);
+
+            return newEntry;
+        }
+    }
+
+    public class StaticEnlightenDataExtension : DuplicateAssetExtension
+    {
+        public override string AssetType => "StaticEnlightenData";
+
+        public override EbxAssetEntry DuplicateAsset(EbxAssetEntry entry, string newName, bool createNew, Type newType)
+        {
+            EbxAssetEntry newEntry = base.DuplicateAsset(entry, newName, createNew, newType);
+            EbxAsset newAsset = App.AssetManager.GetEbx(newEntry);
+            dynamic newRoot = newAsset.RootObject;
+
+            ResAssetEntry resEntry = App.AssetManager.GetResEntry(newRoot.DatabaseResource);
+            ResAssetEntry newResEntry = DuplicateRes(resEntry, newEntry.Name, ResourceType.EnlightenStaticDatabase);
+
+            newRoot.DatabaseResource = newResEntry.ResRid;
+            newEntry.LinkAsset(newResEntry);
+            return newEntry;
+        }
+    }
+
     public class DuplicateAssetExtension
     {
         public virtual string AssetType => null;
