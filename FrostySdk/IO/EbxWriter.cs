@@ -25,10 +25,12 @@ namespace FrostySdk.IO
                 return new EbxWriterRiff(inStream, inFlags, leaveOpen);
             }
 
-            if (ProfilesLibrary.EbxVersion == 4)
+            // EBX v4 games like NFS Heat and earlier keep their types inside each file, as mods are written
+            // the shared-types writer was used here, has no types for them, and every project save kept crashing Editor
+            /*if (ProfilesLibrary.EbxVersion == 4)
             {
                 return new EbxWriterV2(inStream, inFlags, leaveOpen);
-            }
+            }*/
 
             return new EbxWriter(inStream, inFlags, leaveOpen);
         }
