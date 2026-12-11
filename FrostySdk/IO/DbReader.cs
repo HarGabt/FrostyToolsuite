@@ -75,6 +75,10 @@ namespace FrostySdk.IO
 
                             if (subValue == null)
                                 break;
+                            if (values.ContainsKey(tmpName))
+                            {
+                                continue;
+                            }
 
                             // newer Frostbite layout metadata can contain repeated field names
                             // DbObject is dictionary-backed, so retain the final value instead of

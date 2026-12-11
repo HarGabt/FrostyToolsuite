@@ -1237,6 +1237,33 @@ namespace FrostyCmd
                 writer.Write(0); // ignored res types
 
                 // Flags (MustAddChunks, EbxVersion, RequiresKey, ReadOnly, EAAC)
+                ProfileFlags pf = new ProfileFlags(0, 6, 1, 1, 1);
+                pf.Write(writer);
+
+                blobs.Add(key, writer.ToByteArray());
+            }
+        }
+
+        private void CreateSkateProfile()
+        {
+            string key = "Skate";
+            using (NativeWriter writer = new NativeWriter(new MemoryStream()))
+            {
+                writer.WriteObfuscatedString("Skate");
+                writer.Write((int)ProfileVersion.Skate);
+                writer.WriteObfuscatedString("skate");
+                writer.WriteObfuscatedString(typeof(NullDeobfuscator).Name);
+                writer.WriteObfuscatedString(AssetManager.GetLoaderName("CasAssetLoader"));
+                writer.Write(CreateSources("Patch;false", "Data;false"));
+                writer.WriteObfuscatedString("SkateSDK");
+                writer.WriteObfuscatedString("content/common/textures/debug/debug_texture_color");
+                writer.WriteObfuscatedString("ContentShared/common/textures/debug/debug_texture_norm");
+                writer.WriteObfuscatedString("content/Common/textures/debug/debug_texture_coeff");
+                writer.WriteObfuscatedString("content/common/textures/debug/debug_texture_alpha");
+                writer.Write(0); // shared bundle names
+                writer.Write(0); // ignored res types
+
+                // Flags (MustAddChunks, EbxVersion, RequiresKey, ReadOnly, EAAC)
                 ProfileFlags pf = new ProfileFlags(0, 6, 1, 0, 1);
                 pf.Write(writer);
 
@@ -1280,6 +1307,7 @@ namespace FrostyCmd
             CreateDeadSpaceProfile();
             CreateBF6Profile();
             CreateBF2042Profile();
+            CreateSkateProfile();
 
 #if FROSTY_DEVELOPER
 

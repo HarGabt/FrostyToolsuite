@@ -1954,7 +1954,7 @@ namespace FrostySdk.IO
         {
             EbxClass ebxClass = GetClass(classType);
             classTypes.Add(ebxClass);
-            
+
             Guid classGuid = ebxClass.SecondSize == 1 ? EbxReaderV2.patchStd.GetGuid(ebxClass).Value : EbxReaderV2.std.GetGuid(ebxClass).Value;
 
             classGuids.Add(classGuid);
