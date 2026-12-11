@@ -121,6 +121,7 @@ namespace FrostySdk.IO
         public uint Offset;
         public uint Count;
         public ushort Type;
+        public uint Hash;
     }
 
     public struct EbxBoxedValue
@@ -128,6 +129,7 @@ namespace FrostySdk.IO
         public uint Offset;
         public ushort ClassRef;
         public ushort Type;
+        public uint Hash;
     }
 
     public struct EbxImportReference
@@ -219,7 +221,7 @@ namespace FrostySdk.IO
         public object RootObject => objects[0];
         public bool IsValid => objects.Count != 0;
         public bool TransientEdit { get; set; }
-		
+
         public Dictionary<string, long> OffsetsMap => offsetsMap;
 
         internal Guid fileGuid;
@@ -227,6 +229,18 @@ namespace FrostySdk.IO
         internal List<Guid> dependencies;
         internal List<int> refCounts;
         internal Dictionary<string, long> offsetsMap;
+
+        public void Dispose()
+        {
+            objects?.Clear();
+            dependencies?.Clear();
+            refCounts?.Clear();
+            offsetsMap?.Clear();
+            objects = null;
+            dependencies = null;
+            refCounts = null;
+            offsetsMap = null;
+        }
 
         public EbxAsset()
         {
@@ -588,7 +602,17 @@ namespace FrostySdk.IO
         }
 
         public Guid FileGuid => fileGuid;
-        public virtual string RootType => classTypes[instances[0].ClassRef].Name;
+        public virtual string RootType {
+            get {
+                if (!isValid || instances.Count == 0)
+                    return "";
+
+                int classRef = instances[0].ClassRef;
+                return classRef >= 0 && classRef < classTypes.Count
+                    ? classTypes[classRef].Name
+                    : "";
+            }
+        }
         public List<Guid> Dependencies => dependencies;
         public bool IsValid => isValid;
 
@@ -623,6 +647,8 @@ namespace FrostySdk.IO
         internal uint dataLen;
         internal uint boxedValuesCount;
         internal long boxedValuesOffset;
+        internal long arrayPosition;
+        internal long boxedValuesPosition;
 
         internal EbxVersion magic;
         internal bool isValid = false;
@@ -1002,7 +1028,7 @@ namespace FrostySdk.IO
                     return ReadUInt();
                 case EbxFieldType.Int64:
                     return ReadLong();
-                case EbxFieldType.UInt64: 
+                case EbxFieldType.UInt64:
                     return ReadULong();
                 case EbxFieldType.Float32:
                     return ReadFloat();
@@ -1243,6 +1269,46 @@ namespace FrostySdk.IO
             return hash;
         }
 
+        internal List<uint> GetArrayHashes(NativeReader reader)
+        {
+            List<uint> hashes = new List<uint>();
+            
+            reader.Position = arrayPosition;
+
+            for (int i = 0; i < arrayCount; i++)
+            {
+                reader.ReadUInt();
+                reader.ReadUInt();
+                uint hash = reader.ReadUInt();
+                reader.ReadUShort();
+                reader.ReadUShort();
+
+                hashes.Add(hash);
+            }
+            
+            return hashes;
+        }
+        
+        internal List<uint> GetBoxedValuesHashes(NativeReader reader)
+        {
+            List<uint> hashes = new List<uint>();
+            
+            reader.Position = boxedValuesPosition;
+
+            for (int i = 0; i < boxedValuesCount; i++)
+            {
+                reader.ReadUInt();
+                reader.ReadUInt();
+                uint hash = reader.ReadUInt();
+                reader.ReadUShort();
+                reader.ReadUShort();
+
+                hashes.Add(hash);
+            }
+            
+            return hashes;
+        }
+		
         internal void PushXmlOffset(string suffix, bool clear = false)
         {
             if (clear)

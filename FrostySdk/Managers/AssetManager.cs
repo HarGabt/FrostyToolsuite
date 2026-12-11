@@ -397,10 +397,12 @@ namespace FrostySdk.Managers
 
                         if (m_ebxGuidList.ContainsKey(entry.Guid))
                         {
-                            //logger.Log("Existing asset found with same guid '{0}'", entry.Guid);
-                            continue;
+                            ebxToRemove.Add(m_ebxGuidList[entry.Guid]);
                         }
-                        m_ebxGuidList.Add(entry.Guid, entry);
+                        else
+                        {
+                            m_ebxGuidList.Add(entry.Guid, entry);
+                        }
                     }
                 }
                 else
@@ -1347,7 +1349,7 @@ namespace FrostySdk.Managers
             return null;
         }
 
-        private Stream GetAsset(AssetEntry entry)
+        public Stream GetAsset(AssetEntry entry)
         {
             // return modified data
             if (entry.ModifiedEntry != null && entry.ModifiedEntry.Data != null)
@@ -1452,16 +1454,22 @@ namespace FrostySdk.Managers
                 if (chunk.GetValue<bool>("cache") && entry.Location != AssetDataLocation.Cache)
                     helper.RemoveChunkData(entry.Id.ToString());
 
-                if (entry.Size == 0)
+                if (entry.LogicalSize == 0 && chunk.HasValue("logicalSize"))
                 {
-                    entry.Size = chunk.GetValue<long>("size");
                     entry.LogicalOffset = chunk.GetValue<uint>("logicalOffset");
                     entry.LogicalSize = chunk.GetValue<uint>("logicalSize");
                     entry.RangeStart = chunk.GetValue<uint>("rangeStart");
                     entry.RangeEnd = chunk.GetValue<uint>("rangeEnd");
                     entry.BundledSize = chunk.GetValue<uint>("bundledSize");
-                    entry.IsInline = chunk.HasValue("idata");
                 }
+
+                if (entry.Size == 0)
+                {
+                    entry.Size = chunk.GetValue<long>("size");
+                    entry.IsInline = chunk.HasValue("idata");
+               
+                }
+
                 else if (entry.LogicalSize == 0)
                 {
                     entry.LogicalOffset = chunk.GetValue<uint>("logicalOffset");

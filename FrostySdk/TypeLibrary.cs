@@ -585,7 +585,7 @@ namespace FrostySdk
                     foreach (Type type in GetConcreteTypes())
                     {
                         GuidAttribute attr = type.GetCustomAttribute<GuidAttribute>();
-                        if (attr != null)
+                        if (attr != null && !typeInfos.ContainsKey(attr.Guid))
                         {
                             string name = type.Name;
                             if (type.GetCustomAttribute<DisplayNameAttribute>() != null)
@@ -1254,7 +1254,14 @@ namespace FrostySdk
                         //}
                         foreach (TypeInfoGuidAttribute guidAttr in subType.GetCustomAttributes<TypeInfoGuidAttribute>())
                         {
-                            m_guidTypeMapping.Add(guidAttr.Guid, subType);
+                            {
+                                if (!m_guidTypeMapping.ContainsKey(guidAttr.Guid))
+                                    m_guidTypeMapping.Add(guidAttr.Guid, subType);
+                            }
+
+                            GuidAttribute classGuid = subType.GetCustomAttribute<GuidAttribute>();
+                            if (classGuid != null && !m_guidTypeMapping.ContainsKey(classGuid.Guid))
+                                m_guidTypeMapping.Add(classGuid.Guid, subType);
                         }
                     }
                 }
@@ -1271,6 +1278,11 @@ namespace FrostySdk
 
         internal static dynamic CreateObject(Type inType)
         {
+            if (inType == null)
+            {
+                return null;
+            }
+
             EbxClassMetaAttribute attr = inType.GetCustomAttribute<EbxClassMetaAttribute>();
             if (attr != null)
             {

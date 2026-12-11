@@ -52,7 +52,7 @@ namespace FrostySdk.IO
             m_flags = inFlags;
         }
 
-        public virtual void WriteAsset(EbxAsset asset)
+        public virtual void WriteAsset(EbxAsset asset, Stream stream = null)
         {
         }
 
@@ -153,7 +153,7 @@ namespace FrostySdk.IO
             m_flags = inFlags;
         }
 
-        public override void WriteAsset(EbxAsset asset)
+        public override void WriteAsset(EbxAsset asset, Stream stream = null)
         {
             if (m_flags.HasFlag(EbxWriteFlags.DoNotSort))
             {
@@ -1051,7 +1051,7 @@ namespace FrostySdk.IO
         {
         }
 
-        public override void WriteAsset(EbxAsset asset)
+        public override void WriteAsset(EbxAsset asset, Stream stream = null)
         {
             if (m_flags.HasFlag(EbxWriteFlags.DoNotSort))
             {
@@ -1952,16 +1952,6 @@ namespace FrostySdk.IO
 
         private int AddClass(string name, int fieldIndex, byte fieldCount, byte alignment, ushort type, ushort size, ushort secondSize, Type classType)
         {
-            //classTypes.Add(new EbxClass()
-            //{
-            //    Name = name,
-            //    FieldIndex = fieldIndex,
-            //    FieldCount = fieldCount,
-            //    Alignment = alignment,
-            //    Type = type,
-            //    Size = size,
-            //    SecondSize = secondSize
-            //});
             EbxClass ebxClass = GetClass(classType);
             classTypes.Add(ebxClass);
 
@@ -2039,7 +2029,9 @@ namespace FrostySdk.IO
 
                 if (!classType.HasValue)
                     classType = EbxReaderV2.std.GetClass(attr.Guid);
-                if (classType.HasValue) break;
+
+                if (classType.HasValue) 
+                    break;
             }
 
             return classType.Value;

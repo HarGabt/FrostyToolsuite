@@ -1218,15 +1218,15 @@ namespace FrostyCmd
 
         private void CreateBF6Profile()
         {
-            string key = "bf6event";
+            string key = "bf6";
             using (NativeWriter writer = new NativeWriter(new MemoryStream()))
             {
-                writer.WriteObfuscatedString("Battlefield™ 6 Open Beta");
+                writer.WriteObfuscatedString("Battlefield™ 6");
                 writer.Write((int)ProfileVersion.Battlefield6);
                 writer.WriteObfuscatedString("bf6");
                 writer.WriteObfuscatedString(typeof(NullDeobfuscator).Name);
                 writer.WriteObfuscatedString(AssetManager.GetLoaderName("CasAssetLoader"));
-                writer.Write(CreateSources("Patch;false", "Data;false"));
+                writer.Write(CreateSources("Patch;false", "Update;true", "Data;false"));
                 writer.WriteObfuscatedString("BF6SDK");
                 writer.Write(CreateBanner("bf6"));
                 writer.WriteObfuscatedString("Common/Shaders/Textures/Debug/Debug_D");
@@ -1264,7 +1264,7 @@ namespace FrostyCmd
                 writer.Write(0); // ignored res types
 
                 // Flags (MustAddChunks, EbxVersion, RequiresKey, ReadOnly, EAAC)
-                ProfileFlags pf = new ProfileFlags(0, 6, 1, 1, 1);
+                ProfileFlags pf = new ProfileFlags(0, 6, 1, 0, 1);
                 pf.Write(writer);
 
                 blobs.Add(key, writer.ToByteArray());
