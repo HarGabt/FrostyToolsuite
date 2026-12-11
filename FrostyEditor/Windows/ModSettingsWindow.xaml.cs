@@ -44,7 +44,7 @@ namespace FrostyEditor.Windows
             
             modTitleTextBox.Text = ModSettings.Title;
             modAuthorTextBox.Text = ModSettings.Author;
-            modCategoryComboBox.SelectedIndex = ModSettings.SelectedCategory;
+            modCategoryComboBox.SelectedIndex = categories.Contains(ModSettings.Category) ? categories.IndexOf(ModSettings.Category) : 0;
             modVersionTextBox.Text = ModSettings.Version;
             modDescriptionTextBox.Text = ModSettings.Description;
 
@@ -55,7 +55,7 @@ namespace FrostyEditor.Windows
             }
             else
             {
-                modCategoryTextBox.Text = categories[ModSettings.SelectedCategory];
+                modCategoryTextBox.Text = categories[modCategoryComboBox.SelectedIndex];
                 modCategoryTextBox.IsEnabled = false;
             }
 
