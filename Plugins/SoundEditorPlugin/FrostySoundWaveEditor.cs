@@ -78,8 +78,11 @@ namespace SoundEditorPlugin
 
                         ushort headersize = reader.ReadUShort(Endian.Big);
                         byte codec = (byte)(reader.ReadByte() & 0xF);
-                        int channels = (reader.ReadByte() >> 2) + 1;
-                        ushort sampleRate = reader.ReadUShort(Endian.Big);
+                        byte channelByte = reader.ReadByte();
+                        int channels = (channelByte >> 2) + 1;
+                        // the sample rate is wider than 16 bits: its two highest bits sit in the two lowest
+                        // bits of the channel byte, otherwise sample rates like 96000 Hz would be read as 30464 Hz
+                        int sampleRate = reader.ReadUShort(Endian.Big) | ((channelByte & 0x03) << 16);
                         uint sampleCount = reader.ReadUInt(Endian.Big) & 0xFFFFFFF;
                         //reader.Position += headersize - 0x0C;
                         switch (codec)
@@ -774,8 +777,11 @@ namespace SoundEditorPlugin
 
                         ushort headersize = reader.ReadUShort(Endian.Big);
                         byte codec = (byte)(reader.ReadByte() & 0xF);
-                        int channels = (reader.ReadByte() >> 2) + 1;
-                        ushort sampleRate = reader.ReadUShort(Endian.Big);
+                        byte channelByte = reader.ReadByte();
+                        int channels = (channelByte >> 2) + 1;
+                        // the sample rate is wider than 16 bits: its two highest bits sit in the two lowest
+                        // bits of the channel byte, otherwise sample rates like 96000 Hz would be read as 30464 Hz
+                        int sampleRate = reader.ReadUShort(Endian.Big) | ((channelByte & 0x03) << 16);
                         uint sampleCount = reader.ReadUInt(Endian.Big) & 0xFFFFFFF;
                         //reader.Position += headersize - 0x0C;
 
