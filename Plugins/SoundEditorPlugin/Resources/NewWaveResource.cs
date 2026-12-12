@@ -1333,6 +1333,45 @@ namespace SoundEditorPlugin.Resources
           * "Weight"
           */
 
+        private static readonly HashSet<string> warnedUnknownFields = new HashSet<string>();
+
+        // unknown fields are reported once per bank element, which floods the log with
+        // thousands of identical lines, so report each field only once
+        private static void WarnUnknownField(string dsetName, uint nameHash)
+        {
+            if (warnedUnknownFields.Add(dsetName + ":" + nameHash.ToString("X8")))
+                App.Logger.LogWarning("Unknown field: " + nameHash.ToString("X8") + " Dset: " + dsetName);
+        }
+
+        // the value type of a field is decided by the sound bank itself, so a value read as an
+        // int32 cannot be assigned to a uint property through a dynamic binder without failing
+        private static uint ToU32(dynamic value)
+        {
+            // negative values are stored as signed ints, but they are still bit patterns of uints
+            if (value is float || value is double || value is bool)
+                return Convert.ToUInt32(value);
+
+            return unchecked((uint)Convert.ToInt64(value));
+        }
+
+        private static int ToI32(dynamic value)
+        {
+            if (value is float || value is double || value is bool)
+                return Convert.ToInt32(value);
+
+            return unchecked((int)Convert.ToInt64(value));
+        }
+
+        private static float ToF32(dynamic value)
+        {
+            return Convert.ToSingle(value);
+        }
+
+        private static bool ToBool(dynamic value)
+        {
+            return Convert.ToBoolean(value);
+        }
+
         public override void Read(NativeReader reader, AssetManager am, ResAssetEntry entry, ModifiedResource modifiedData)
         {
             base.Read(reader, am, entry, modifiedData);
@@ -1380,9 +1419,9 @@ namespace SoundEditorPlugin.Resources
                         {
                             switch (field.NameHash)
                             {
-                                case 0x0E6AC212: sp.ParameterIndex = field.Values[j]; break;
-                                case 0x8D21F9A1: sp.ParameterId = field.Values[j]; break;
-                                default: App.Logger.LogWarning("Unkown field: " + field.NameHash.ToString("X8") + "Dset: SelectionParameters"); break;
+                                case 0x0E6AC212: sp.ParameterIndex = ToU32(field.Values[j]); break;
+                                case 0x8D21F9A1: sp.ParameterId = ToU32(field.Values[j]); break;
+                                default: WarnUnknownField("SelectionParameters", field.NameHash); break;
                             }
                         }
                         SelectionParameters.Add(sp);
@@ -1398,18 +1437,18 @@ namespace SoundEditorPlugin.Resources
                         {
                             switch (field.NameHash)
                             {
-                                case 0xF5F914D9: se.VariationId = field.Values[j]; break;
-                                case 0x6AC4E4EA: se.VariationIndex = field.Values[j]; break;
-                                case 0x0CD87DC3: se.IsDay = field.Values[j]; break;
-                                case 0x9DA8ED37: se.PreDelay = field.Values[j]; break;
-                                case 0x80268F2E: se.unkown = field.Values[j]; break;
-                                case 0x7C7F1464: se.unk7C7F1464 = field.Values[j]; break;
-                                case 0x0B87C53A: se.unk0B87C53A = field.Values[j]; break;
-                                case 0x0B87C535: se.unk0B87C535 = field.Values[j]; break;
-                                case 0x89A17723: se.unk89A17723 = field.Values[j]; break;
-                                case 0x7DB236F2: se.unk7DB236F2 = field.Values[j]; break;
-                                case 0x41BCDB2D: se.unk41BCDB2D = field.Values[j]; break;
-                                default: App.Logger.LogWarning("Unknown field: " + field.NameHash.ToString("X8") + " Dset: Selection"); break;
+                                case 0xF5F914D9: se.VariationId = ToU32(field.Values[j]); break;
+                                case 0x6AC4E4EA: se.VariationIndex = ToU32(field.Values[j]); break;
+                                case 0x0CD87DC3: se.IsDay = ToBool(field.Values[j]); break;
+                                case 0x9DA8ED37: se.PreDelay = ToI32(field.Values[j]); break;
+                                case 0x80268F2E: se.unkown = ToI32(field.Values[j]); break;
+                                case 0x7C7F1464: se.unk7C7F1464 = ToF32(field.Values[j]); break;
+                                case 0x0B87C53A: se.unk0B87C53A = ToF32(field.Values[j]); break;
+                                case 0x0B87C535: se.unk0B87C535 = ToF32(field.Values[j]); break;
+                                case 0x89A17723: se.unk89A17723 = ToF32(field.Values[j]); break;
+                                case 0x7DB236F2: se.unk7DB236F2 = ToI32(field.Values[j]); break;
+                                case 0x41BCDB2D: se.unk41BCDB2D = ToF32(field.Values[j]); break;
+                                default: WarnUnknownField("Selection", field.NameHash); break;
                             }
                         }
                         Selections.Add(se);
@@ -1427,25 +1466,25 @@ namespace SoundEditorPlugin.Resources
                         {
                             switch (field.NameHash)
                             {
-                                case 0xF5F914D9: v.VariationId = field.Values[j]; break;
+                                case 0xF5F914D9: v.VariationId = ToU32(field.Values[j]); break;
                                 case 0x678C1CBC:
                                     if ((field.Values[j] & 1) == 1)
                                     {
                                         isStream = true;
                                     }
 
-                                    v.StreamChunkIndex = field.Values[j] >> 1;
+                                    v.StreamChunkIndex = ToU32(field.Values[j]) >> 1;
                                     break;
-                                case 0x4E5B3721: v.MemoryChunkIndex = field.Values[j] >> 1; break;
-                                case 0xE4660A62: v.FirstSegmentIndex = field.Values[j]; break;
-                                case 0x6B89F83E: v.FirstLoopSegmentIndex = field.Values[j]; break;
-                                case 0x03DA5B4E: v.LastLoopSegmentIndex = field.Values[j]; break;
-                                case 0xD00A6005: v.SegmentCount = field.Values[j]; break;
-                                case 0x4AF36C62: v.SubtitleCount = field.Values[j]; break;
-                                case 0xD7C152C5: v.FirstSubtitleIndex = field.Values[j]; break;
-                                case 0xB7126493: v.unkB7126493 = field.Values[j]; break;
-                                case 0x65610234: v.unk65610234 = field.Values[j]; break;
-                                default: App.Logger.LogWarning("Unkown field: " + field.NameHash.ToString("X8") + "Dset: Variations"); break;
+                                case 0x4E5B3721: v.MemoryChunkIndex = ToU32(field.Values[j]) >> 1; break;
+                                case 0xE4660A62: v.FirstSegmentIndex = ToU32(field.Values[j]); break;
+                                case 0x6B89F83E: v.FirstLoopSegmentIndex = ToU32(field.Values[j]); break;
+                                case 0x03DA5B4E: v.LastLoopSegmentIndex = ToU32(field.Values[j]); break;
+                                case 0xD00A6005: v.SegmentCount = ToU32(field.Values[j]); break;
+                                case 0x4AF36C62: v.SubtitleCount = ToU32(field.Values[j]); break;
+                                case 0xD7C152C5: v.FirstSubtitleIndex = ToU32(field.Values[j]); break;
+                                case 0xB7126493: v.unkB7126493 = ToU32(field.Values[j]); break;
+                                case 0x65610234: v.unk65610234 = ToU32(field.Values[j]); break;
+                                default: WarnUnknownField("Variations", field.NameHash); break;
                             }
                         }
 
@@ -1463,14 +1502,14 @@ namespace SoundEditorPlugin.Resources
                         {
                             switch (field.NameHash)
                             {
-                                case 0x6CFCCE5B: s.SegmentLength = field.Values[j]; break;
+                                case 0x6CFCCE5B: s.SegmentLength = ToF32(field.Values[j]); break;
                                 case 0xD506D74E:
-                                    s.SeekTableFlag = field.Values[j] & 0x03;
-                                    s.SeekTableOffset = field.Values[j] & (uint)0xFFFFFFFC; break;
+                                    s.SeekTableFlag = ToU32(field.Values[j]) & 0x03;
+                                    s.SeekTableOffset = ToU32(field.Values[j]) & (uint)0xFFFFFFFC; break;
                                 case 0xE8E591DD:
-                                    s.SamplesOffsetFlag = field.Values[j] & 0x03;
-                                    s.SamplesOffset = field.Values[j] & (uint)0xFFFFFFFC; break;
-                                default: App.Logger.LogWarning("Unkown field: " + field.NameHash.ToString("X8") + "Dset: Segments"); break;
+                                    s.SamplesOffsetFlag = ToU32(field.Values[j]) & 0x03;
+                                    s.SamplesOffset = ToU32(field.Values[j]) & (uint)0xFFFFFFFC; break;
+                                default: WarnUnknownField("Segments", field.NameHash); break;
                             }
                         }
                         Segments.Add(s);
@@ -1487,8 +1526,8 @@ namespace SoundEditorPlugin.Resources
                             switch (field.NameHash)
                             {
                                 case 0xF4369173: c.ChunkId = field.Values[j]; break;
-                                case 0xDC19107B: c.ChunkSize = field.Values[j]; break;
-                                default: App.Logger.LogWarning("Unkown field: " + field.NameHash.ToString("X8") + "Dset: Chunks"); break;
+                                case 0xDC19107B: c.ChunkSize = ToU32(field.Values[j]); break;
+                                default: WarnUnknownField("Chunks", field.NameHash); break;
                             }
                         }
                         Chunks.Add(c);
@@ -1504,10 +1543,10 @@ namespace SoundEditorPlugin.Resources
                         {
                             switch (field.NameHash)
                             {
-                                case 0x7C8865D0: su.Time = field.Values[j]; break;
-                                case 0xF8DC368E: su.AdditionalSubtitleInfoType = field.Values[j]; break;
+                                case 0x7C8865D0: su.Time = ToF32(field.Values[j]); break;
+                                case 0xF8DC368E: su.AdditionalSubtitleInfoType = ToI32(field.Values[j]); break;
                                 case 0xD2C4765D: su.StringId = (CString)field.Values[j]; break;
-                                default: App.Logger.LogWarning("Unkown field: " + field.NameHash.ToString("X8") + "Dset: Subtitles"); break;
+                                default: WarnUnknownField("Subtitles", field.NameHash); break;
                             }
                         }
                         Subtitles.Add(su);
@@ -1523,30 +1562,30 @@ namespace SoundEditorPlugin.Resources
                         {
                             switch (field.NameHash)
                             {
-                                case 0x5C8501CF: p.SelectionParameterCount = field.Values[j]; break;
-                                case 0x6BEE3A3E: p.RequiredVariationCount = field.Values[j]; break;
-                                case 0x81C2613F: p.DesiredVariationCount = field.Values[j]; break;
-                                case 0x0DC30E82: p.Speed = field.Values[j]; break;
-                                case 0x2C40720C: p.unknown00 = field.Values[j]; break;
-                                case 0xB355F9DD: p.unknown01 = field.Values[j]; break;
-                                case 0xE230EDBE: p.unknown02 = field.Values[j]; break;
-                                case 0x20AFEB30: p.unknown03 = field.Values[j]; break;
-                                case 0x804D52B0: p.unknown04 = field.Values[j]; break;
-                                case 0x00D6E91D: p.WaterDepth = field.Values[j]; break;
-                                case 0x326770EE: p.Material = field.Values[j]; break;
-                                case 0x1FFFFB8F: p.unknown07 = field.Values[j]; break;
-                                case 0xE6CC1A67: p.unknown08 = field.Values[j]; break;
-                                case 0xE8A87023: p.unknown09 = field.Values[j]; break;
-                                case 0xFBB4809F: p.unknown10 = field.Values[j]; break;
-                                case 0x7CCE9E8F: p.unknown11 = field.Values[j]; break;
-                                case 0x8F3AEF43: p.unknown12 = field.Values[j]; break;
-                                case 0xF6595120: p.unknown13 = field.Values[j]; break;
-                                case 0x1B45F0F4: p.unknown14 = field.Values[j]; break;
-                                case 0x37301D85: p.unknown15 = field.Values[j]; break;
-                                case 0x7D4505A4: p.unknown16 = field.Values[j]; break;
-                                case 0xC092D707: p.unknown17 = field.Values[j]; break;
-                                case 0xE49FA414: p.unknown18 = field.Values[j]; break;
-                                default: App.Logger.LogWarning("Unkown field: " + field.NameHash.ToString("X8") + "Dset: Persistence"); break;
+                                case 0x5C8501CF: p.SelectionParameterCount = ToU32(field.Values[j]); break;
+                                case 0x6BEE3A3E: p.RequiredVariationCount = ToU32(field.Values[j]); break;
+                                case 0x81C2613F: p.DesiredVariationCount = ToU32(field.Values[j]); break;
+                                case 0x0DC30E82: p.Speed = ToU32(field.Values[j]); break;
+                                case 0x2C40720C: p.unknown00 = ToU32(field.Values[j]); break;
+                                case 0xB355F9DD: p.unknown01 = ToU32(field.Values[j]); break;
+                                case 0xE230EDBE: p.unknown02 = ToU32(field.Values[j]); break;
+                                case 0x20AFEB30: p.unknown03 = ToU32(field.Values[j]); break;
+                                case 0x804D52B0: p.unknown04 = ToU32(field.Values[j]); break;
+                                case 0x00D6E91D: p.WaterDepth = ToU32(field.Values[j]); break;
+                                case 0x326770EE: p.Material = ToU32(field.Values[j]); break;
+                                case 0x1FFFFB8F: p.unknown07 = ToU32(field.Values[j]); break;
+                                case 0xE6CC1A67: p.unknown08 = ToU32(field.Values[j]); break;
+                                case 0xE8A87023: p.unknown09 = ToU32(field.Values[j]); break;
+                                case 0xFBB4809F: p.unknown10 = ToU32(field.Values[j]); break;
+                                case 0x7CCE9E8F: p.unknown11 = ToU32(field.Values[j]); break;
+                                case 0x8F3AEF43: p.unknown12 = ToU32(field.Values[j]); break;
+                                case 0xF6595120: p.unknown13 = ToU32(field.Values[j]); break;
+                                case 0x1B45F0F4: p.unknown14 = ToU32(field.Values[j]); break;
+                                case 0x37301D85: p.unknown15 = ToU32(field.Values[j]); break;
+                                case 0x7D4505A4: p.unknown16 = ToU32(field.Values[j]); break;
+                                case 0xC092D707: p.unknown17 = ToU32(field.Values[j]); break;
+                                case 0xE49FA414: p.unknown18 = ToU32(field.Values[j]); break;
+                                default: WarnUnknownField("Persistence", field.NameHash); break;
                             }
                         }
                         Persistences.Add(p);
@@ -1972,7 +2011,19 @@ namespace SoundEditorPlugin.Resources
         {
             dynamic og = Original;
             ResAssetEntry entry = App.AssetManager.GetResEntry((string)og.Name);
+            if (entry == null)
+            {
+                App.Logger.LogWarning("Unable to find the sound bank of " + (string)og.Name);
+                return;
+            }
+
             NewWaveResource res = App.AssetManager.GetResAs<NewWaveResource>(entry);
+            if (res == null)
+            {
+                App.Logger.LogWarning("Unable to read the sound bank of " + (string)og.Name);
+                return;
+            }
+
             SelectionParameters = res.SelectionParameters;
             Selection = res.Selections;
             RuntimeVariations = res.Variations;
@@ -1985,7 +2036,18 @@ namespace SoundEditorPlugin.Resources
             dynamic og = Original;
             EbxAssetEntry ebxEntry = App.AssetManager.GetEbxEntry((string)og.Name);
             ResAssetEntry resEntry = App.AssetManager.GetResEntry((string)og.Name);
+            if (resEntry == null)
+            {
+                App.Logger.LogWarning("Unable to find the sound bank of " + (string)og.Name);
+                return;
+            }
+
             NewWaveResource resource = App.AssetManager.GetResAs<NewWaveResource>(resEntry);
+            if (resource == null)
+            {
+                App.Logger.LogWarning("Unable to read the sound bank of " + (string)og.Name);
+                return;
+            }
 
             ItemModifiedEventArgs item = e as ItemModifiedEventArgs;
             if (item.Item.Name == "SamplesOffset" || item.Item.Name == "SegmentLength")
@@ -2053,7 +2115,19 @@ namespace SoundEditorPlugin.Resources
         {
             dynamic og = Original;
             ResAssetEntry entry = App.AssetManager.GetResEntry((string)og.Name);
+            if (entry == null)
+            {
+                App.Logger.LogWarning("Unable to find the sound bank of " + (string)og.Name);
+                return;
+            }
+
             NewWaveResource res = App.AssetManager.GetResAs<NewWaveResource>(entry);
+            if (res == null)
+            {
+                App.Logger.LogWarning("Unable to read the sound bank of " + (string)og.Name);
+                return;
+            }
+
             SelectionParameters = res.SelectionParameters;
             Selection = res.Selections;
             RuntimeVariations = res.Variations;

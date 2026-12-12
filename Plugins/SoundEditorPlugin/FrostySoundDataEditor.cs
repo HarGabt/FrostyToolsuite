@@ -544,8 +544,11 @@ namespace SoundEditorPlugin
                     tracks = InitialLoad(owner);
                 });
 
-                foreach (var track in tracks)
-                    TracksList.Add(track);
+                if (tracks != null)
+                {
+                    foreach (var track in tracks)
+                        TracksList.Add(track);
+                }
 
                 bFirstTime = false;
             }
@@ -717,6 +720,15 @@ namespace SoundEditorPlugin
 
             dynamic soundDataChunk = originalSoundWave.Chunks[track.ChunkIndex];
             ChunkAssetEntry existingChunkEntry = App.AssetManager.GetChunkEntry(track.ChunkId);
+
+            // localized waves reference a chunk for every language, so the chunk of this track
+            // may not be indexed by the profile at all
+            if (existingChunkEntry == null)
+            {
+                logger.LogError("The chunk of {0} is not available, so the track cannot be imported", AssetEntry.Name);
+                return;
+            }
+
             NativeReader existingChunkData = new NativeReader(App.AssetManager.GetChunk(existingChunkEntry));
 
             // For assets with streampools, we want to add as few chunks as possible, so if there's already a chunk added for new tracks, use that
@@ -728,6 +740,13 @@ namespace SoundEditorPlugin
             {
                 soundDataChunk = originalSoundWave.Chunks[originalSoundWave.Chunks.Count - 1];
                 existingChunkEntry = App.AssetManager.GetChunkEntry(soundDataChunk.ChunkId);
+
+                if (existingChunkEntry == null)
+                {
+                    logger.LogError("The chunk of {0} is not available, so the track cannot be imported", AssetEntry.Name);
+                    return;
+                }
+
                 existingChunkData = new NativeReader(App.AssetManager.GetChunk(existingChunkEntry));
 
                 chunkIndex = originalSoundWave.Chunks.Count - 1;
@@ -761,6 +780,12 @@ namespace SoundEditorPlugin
             float durationInSeconds = ToolHelper.Instance.GetDurationInSecondsFromBuffer(spsData);
 
             NewWaveResource newWave = App.AssetManager.GetResAs<NewWaveResource>(App.AssetManager.GetResEntry(((string)originalSoundWave.Name).ToLower()));
+
+            if (newWave == null)
+            {
+                logger.LogError("Unable to read the sound bank of {0}", AssetEntry.Name);
+                return;
+            }
 
             int index = 0;
             Dispatcher?.Invoke(() => { index = tracksListBox.SelectedIndex; });

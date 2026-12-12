@@ -263,15 +263,57 @@ namespace SoundEditorPlugin
         {
             List<SoundDataTrack> retVal = new List<SoundDataTrack>();
             dynamic root = RootObject;
-            NewWaveResource newWave = App.AssetManager.GetResAs<NewWaveResource>(App.AssetManager.GetResEntry(((string)(root.Name)).ToLower()));
 
+            // InitialLoad runs on a background thread, so the AssetEntry dependency property
+            // cannot be read here; the ebx asset name is a plain property and is safe to use
+            string assetName = (string)root.Name;
+
+            ResAssetEntry resEntry = App.AssetManager.GetResEntry(assetName.ToLower());
+            if (resEntry == null)
+            {
+                logger.LogError("Unable to find the sound bank of {0}", assetName);
+                return retVal;
+            }
+
+            NewWaveResource newWave = App.AssetManager.GetResAs<NewWaveResource>(resEntry);
+            if (newWave == null)
+            {
+                logger.LogError("Unable to read the sound bank of {0}", assetName);
+                return retVal;
+            }
+
+            // localized waves reference a chunk for every language, but only the installed localizations
+            // are indexed by the profile, so most of these chunks are simply missing
             Dictionary<Guid, Stream> chunkStreams = new Dictionary<Guid, Stream>();
+            int missingChunkCount = 0;
 
             foreach (Chunk chunk in newWave.Chunks)
             {
+                // chunk guids can be duplicated within a bank
+                if (chunkStreams.ContainsKey(chunk.ChunkId))
+                    continue;
+
                 ChunkAssetEntry chunkEntry = App.AssetManager.GetChunkEntry(chunk.ChunkId);
+                if (chunkEntry == null)
+                {
+                    missingChunkCount++;
+                    continue;
+                }
+
                 Stream stream = App.AssetManager.GetChunk(chunkEntry);
-                chunkStreams.Add(chunk.ChunkId, stream);
+                if (stream == null)
+                {
+                    missingChunkCount++;
+                    continue;
+                }
+
+                chunkStreams[chunk.ChunkId] = stream;
+            }
+
+            if (missingChunkCount > 0)
+            {
+                logger.LogWarning("{0} of {1} chunks of {2} are not available and will be skipped",
+                    missingChunkCount, newWave.Chunks.Count, assetName);
             }
 
             int index = 0;
@@ -283,7 +325,15 @@ namespace SoundEditorPlugin
             {
                 task.Update(status: "Loading track #" + (index + 1), progress: ((index + 1) / (double)totalCount) * 100.0d);
                 SoundDataTrack track = new SoundDataTrack { Name = "Track #" + ((index++) + 1) };
-                loadSoundDataTasks.Add(LoadTrackFromNewWave(index, newWave, track, runtimeVariation, chunkStreams));
+
+                Task loadTrackTask = LoadTrackFromNewWave(index, newWave, track, runtimeVariation, chunkStreams);
+                if (loadTrackTask == null)
+                {
+                    // the chunk of this variation isn't available, so there is nothing to load
+                    continue;
+                }
+
+                loadSoundDataTasks.Add(loadTrackTask);
 
                 //int chunkIndex = newWave.Segments[(int)runtimeVariation.FirstSegmentIndex].SamplesOffsetFlag == 1 ? (int)runtimeVariation.MemoryChunkIndex : (int)runtimeVariation.StreamChunkIndex;
                 //dynamic soundDataChunk = newWave.Chunks[chunkIndex];
@@ -545,7 +595,19 @@ namespace SoundEditorPlugin
             dynamic soundDataChunk = newWave.Chunks[chunkIndex];
 
             ChunkAssetEntry chunkEntry = App.AssetManager.GetChunkEntry(soundDataChunk.ChunkId);
+            if (chunkEntry == null)
+            {
+                logger.LogWarning($"[ReloadTrack] Chunk {soundDataChunk.ChunkId} is not available. Skipping UI refresh.");
+                return null;
+            }
+
             Stream stream = App.AssetManager.GetChunk(chunkEntry);
+            if (stream == null)
+            {
+                logger.LogWarning($"[ReloadTrack] Unable to read chunk {soundDataChunk.ChunkId}. Skipping UI refresh.");
+                return null;
+            }
+
             chunkStreams.Add(soundDataChunk.ChunkId, stream);
 
             track.Duration = 0;
@@ -580,7 +642,13 @@ namespace SoundEditorPlugin
             track.VariationIndex = index - 1;
             track.SegmentCount = (int)runtimeVariation.SegmentCount;
 
-            using (NativeReader2 reader = new NativeReader2(chunkStreams[track.ChunkId]))
+            if (!chunkStreams.TryGetValue(track.ChunkId, out Stream chunkStream) || chunkStream == null)
+            {
+                logger.LogWarning($"[LoadTrackFromNewWave] Chunk {track.ChunkId} is not available. Skipping track.");
+                return null;
+            }
+
+            using (NativeReader2 reader = new NativeReader2(chunkStream))
             {
                 reader.KeepUnderlyingStreamOpen = true;
                 reader.Position = newWave.Segments[firstSegment].SamplesOffset & 0xFFFFFFFC;
@@ -615,9 +683,11 @@ namespace SoundEditorPlugin
             }
 
             // async task to load the sound data
-            return new Task(async () =>
+            // the task is awaited synchronously on purpose: an async lambda would complete on its
+            // first await, leaving the chunk stream disposed while decoding continues in the background
+            return new Task(() => { Task.Run(async () =>
             {
-                using (NativeReader2 reader = new NativeReader2(chunkStreams[track.ChunkId]))
+                using (NativeReader2 reader = new NativeReader2(chunkStream))
                 {
                     reader.KeepUnderlyingStreamOpen = true;
 
@@ -785,7 +855,7 @@ namespace SoundEditorPlugin
                 }
 
                 track.IsLoaded = true;
-            });
+            }).GetAwaiter().GetResult(); });
         }
     }
 
