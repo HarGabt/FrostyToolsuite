@@ -224,6 +224,10 @@ namespace SoundEditorPlugin
                     }
 
                     track.SegmentCount = runtimeVariation.SegmentCount;
+
+                    // without this the track stays in the "Loading..." state forever and the play button
+                    // refuses to play it, because both are driven by IsLoaded
+                    track.IsLoaded = true;
                 }
 
                 retVal.Add(track);
@@ -882,6 +886,11 @@ namespace SoundEditorPlugin
             int index = 0;
 
             ChunkAssetEntry ramChunkEntry = App.AssetManager.GetChunkEntry(ramChunk.ChunkId);
+            if (ramChunkEntry == null)
+            {
+                logger.LogError("The chunk of {0} is not available", (string)soundWave.Name);
+                return retVal;
+            }
 
 
             NativeReader streamChunkReader = null;
@@ -889,6 +898,13 @@ namespace SoundEditorPlugin
             {
                 dynamic streamChunk = soundWave.Chunks[soundWave.StreamChunkIndex];
                 ChunkAssetEntry streamChunkEntry = App.AssetManager.GetChunkEntry(streamChunk.ChunkId);
+
+                if (streamChunkEntry == null)
+                {
+                    logger.LogError("The stream chunk of {0} is not available", (string)soundWave.Name);
+                    return retVal;
+                }
+
                 streamChunkReader = new NativeReader(App.AssetManager.GetChunk(streamChunkEntry));
             }
 
@@ -1044,6 +1060,11 @@ namespace SoundEditorPlugin
                         }
 
                         track.SegmentCount = 1;
+
+                        // without this the track stays in the "Loading..." state forever and the play button
+                        // refuses to play it, because both are driven by IsLoaded
+                        track.IsLoaded = true;
+
                         retVal.Add(track);
                     }
                 }
@@ -1079,14 +1100,20 @@ namespace SoundEditorPlugin
             dynamic octane = RootObject;
             List<SoundDataTrack> retVal = new List<SoundDataTrack>();
 
-            dynamic soundDataChunkId = octane.Chunks[0].ChunkId;
+            Guid soundDataChunkId = octane.Chunks[0].ChunkId;
+            ChunkAssetEntry chunkEntry = App.AssetManager.GetChunkEntry(soundDataChunkId);
+            if (chunkEntry == null)
+            {
+                logger.LogError("The chunk of {0} is not available", (string)octane.Name);
+                return retVal;
+            }
 
             SoundDataTrack track = new SoundDataTrack() { ChannelCount = 1, Codec = "XAS Interleaved v0", Name = "Track #1" };
             double startLoopingTime = 0;
             double loopingDuration = 0;
             List<short> decodedSoundBuf = new List<short>();
 
-            MemoryStream file = App.AssetManager.GetChunk(App.AssetManager.GetChunkEntry(soundDataChunkId));
+            Stream file = App.AssetManager.GetChunk(chunkEntry);
             using (NativeReader reader = new NativeReader(file))
             {
                 string magic = reader.ReadSizedString(4);
@@ -1166,7 +1193,8 @@ namespace SoundEditorPlugin
                     decodedSoundBuf.AddRange(blocksamples);
                 }
                 track.Samples = decodedSoundBuf.ToArray();
-                track.Duration = decodedSoundBuf.Count / track.SampleRate;
+                track.Duration = track.SampleRate > 0 ? decodedSoundBuf.Count / (double)track.SampleRate : 0;
+                track.SegmentCount = 1;
                 retVal.Add(track);
             }
             var maxPeakProvider = new MaxPeakProvider();
@@ -1234,6 +1262,10 @@ namespace SoundEditorPlugin
             catch (Exception e)
             {
             }
+
+            // without this the track stays in the "Loading..." state forever and the play button
+            // refuses to play it, because both are driven by IsLoaded
+            track.IsLoaded = true;
 
             return retVal;
         }
