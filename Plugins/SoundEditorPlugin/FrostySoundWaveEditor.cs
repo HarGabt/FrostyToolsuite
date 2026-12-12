@@ -263,6 +263,64 @@ namespace SoundEditorPlugin
         {
         }
 
+        // the native ealayer3 decoder reads past the end of the buffer it is handed, so a segment has
+        // to be decoded on its own bytes only; a segment ends where the next one of the same chunk starts
+        private Dictionary<Guid, List<long>> chunkSegmentOffsets = new Dictionary<Guid, List<long>>();
+
+        private void BuildChunkSegmentOffsets(NewWaveResource newWave)
+        {
+            chunkSegmentOffsets.Clear();
+
+            foreach (Variation variation in newWave.Variations)
+            {
+                int firstSegment = (int)variation.FirstSegmentIndex;
+                if (firstSegment < 0 || firstSegment >= newWave.Segments.Count)
+                    continue;
+
+                int chunkIndex = newWave.Segments[firstSegment].SamplesOffsetFlag == 1
+                    ? (int)variation.MemoryChunkIndex
+                    : (int)variation.StreamChunkIndex;
+
+                if (chunkIndex < 0 || chunkIndex >= newWave.Chunks.Count)
+                    continue;
+
+                Guid chunkId = newWave.Chunks[chunkIndex].ChunkId;
+
+                List<long> offsets;
+                if (!chunkSegmentOffsets.TryGetValue(chunkId, out offsets))
+                {
+                    offsets = new List<long>();
+                    chunkSegmentOffsets[chunkId] = offsets;
+                }
+
+                for (int i = 0; i < variation.SegmentCount && firstSegment + i < newWave.Segments.Count; i++)
+                {
+                    long offset = newWave.Segments[firstSegment + i].SamplesOffset & 0xFFFFFFFC;
+
+                    if (!offsets.Contains(offset))
+                        offsets.Add(offset);
+                }
+            }
+        }
+
+        private long GetSegmentLength(Guid chunkId, long offset, long chunkLength)
+        {
+            List<long> offsets;
+
+            if (!chunkSegmentOffsets.TryGetValue(chunkId, out offsets))
+                return chunkLength - offset;
+
+            long end = chunkLength;
+
+            foreach (long other in offsets)
+            {
+                if (other > offset && other < end)
+                    end = other;
+            }
+
+            return end - offset;
+        }
+
         protected override List<SoundDataTrack> InitialLoad(FrostyTaskWindow task)
         {
             List<SoundDataTrack> retVal = new List<SoundDataTrack>();
@@ -285,6 +343,8 @@ namespace SoundEditorPlugin
                 logger.LogError("Unable to read the sound bank of {0}", assetName);
                 return retVal;
             }
+
+            BuildChunkSegmentOffsets(newWave);
 
             // localized waves reference a chunk for every language, but only the installed localizations
             // are indexed by the profile, so most of these chunks are simply missing
@@ -570,6 +630,8 @@ namespace SoundEditorPlugin
 
         protected override Task ReloadTrack(NewWaveResource newWave, SoundDataTrack track)
         {
+            BuildChunkSegmentOffsets(newWave);
+
             if (track.VariationIndex < 0 || track.VariationIndex >= newWave.Variations.Count)
             {
                 logger.LogWarning($"[ReloadTrack] VariationIndex {track.VariationIndex} out of range (count={newWave.Variations.Count}). Skipping UI refresh.");
@@ -723,8 +785,13 @@ namespace SoundEditorPlugin
                             track.LoopStart = (uint)decodedSoundBuf.Count;
                         }
 
-                        reader.Position = segment.SamplesOffset & 0xFFFFFFFC;
-                        byte[] soundBuf = reader.ReadToEnd();
+                        long segmentOffset = segment.SamplesOffset & 0xFFFFFFFC;
+                        long segmentLength = GetSegmentLength(track.ChunkId, segmentOffset, chunkStream.Length);
+
+                        reader.Position = segmentOffset;
+                        byte[] soundBuf = segmentLength > 0 && segmentLength < chunkStream.Length - segmentOffset
+                            ? reader.ReadBytes((int)segmentLength)
+                            : reader.ReadToEnd();
                         double duration = 0.0;
 
                         if (codec == 0x2)
