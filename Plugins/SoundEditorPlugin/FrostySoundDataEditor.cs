@@ -731,6 +731,9 @@ namespace SoundEditorPlugin
 
             NativeReader existingChunkData = new NativeReader(App.AssetManager.GetChunk(existingChunkEntry));
 
+            logger.Log("Importing into {0}: hasStreamPool={1} trackChunk={2} ({3}) trackSegment={4} trackVariation={5}",
+                AssetEntry.Name, hasStreamPool, track.ChunkIndex, track.ChunkId, track.SegmentIndex, track.VariationIndex);
+
             // For assets with streampools, we want to add as few chunks as possible, so if there's already a chunk added for new tracks, use that
             bool hasExistingNewChunk = false;
 
@@ -860,6 +863,11 @@ namespace SoundEditorPlugin
                 newWave.Segments[track.SegmentIndex].SegmentLength = durationInSeconds;
             }
 
+            // keep the track in sync with the imported chunk, so that the next import replaces
+            // the audio that was just imported instead of stacking another chunk
+            track.ChunkId = newGuid;
+            track.ChunkIndex = chunkIndex;
+
             Dictionary<Guid, uint> uniqueChunks = new Dictionary<Guid, uint>();
             for (int i = 0; i < originalSoundWave.Chunks.Count; i++)
             {
@@ -880,12 +888,14 @@ namespace SoundEditorPlugin
                 chunksList.Add(chunk);
             }
 
-            // resolve the chunk index AFTER deduplication by finding soundDataChunk's GUID
+            // resolve the chunk index AFTER deduplication by finding the imported chunk's GUID
             // in the rebuilt list. This is correct even when originalSoundWave.Chunks contains
-            // duplicate GUIDs which is common in LocalizedWaveAssets, which collapse to fewer entries
+            // duplicate GUIDs which is common in LocalizedWaveAssets, which collapse to fewer entries.
+            // the imported GUID has to be used rather than soundDataChunk's one, because non-streampool
+            // assets keep the original chunk in the EBX and put the new audio into a separate chunk
             if (track.VariationIndex > -1)
             {
-                Guid targetGuid = (Guid)soundDataChunk.ChunkId;
+                Guid targetGuid = newGuid;
                 int rebuiltChunkIndex = 0;
                 for (int i = 0; i < chunksList.Count; i++)
                 {
