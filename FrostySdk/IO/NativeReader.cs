@@ -237,19 +237,6 @@ namespace FrostySdk.IO
 
         public string ReadNullTerminatedString()
         {
-            StringBuilder sb = new StringBuilder();
-            while (true)
-            {
-                char c = (char)ReadByte();
-                if (c == 0x00)
-                    return sb.ToString();
-
-                sb.Append(c);
-            }
-        }
-
-        /*public string ReadNullTerminatedString()
-        {
             using (var ms = new MemoryStream())
 
             {
@@ -261,11 +248,7 @@ namespace FrostySdk.IO
 
                 return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
             }
-        }*/ 
-        
-        // Replace the instance above with this one once one figures out how to apply this one for localization plugin as well
-        // As of now doing so to NativeReader will cause Editor to crash when loading a profile that uses localization plugin
-        // Dayum. One step closer to seeing `Rüdiger` instead of `RÃ¼diger`
+        }
 
         public string ReadNullTerminatedWideString()
         {

@@ -36,7 +36,7 @@ namespace FsLocalizationPlugin
                 for (int i = 0; i < countOld; i++)
                 {
                     uint hash = reader.ReadUInt();
-                    string str = reader.ReadNullTerminatedString();
+                    string str = reader.ReadNullTerminatedOneBytePerCharString();
                     AddString(hash, str);
                 }
                 return;
@@ -320,7 +320,7 @@ namespace FsLocalizationPlugin
                 reader.ReadUInt();
                 uint dataOffset = reader.ReadUInt();
                 uint stringsOffset = reader.ReadUInt();
-                string tag = reader.ReadNullTerminatedString();
+                string tag = reader.ReadNullTerminatedOneBytePerCharString();
 
                 reader.Position = dataOffset + 8;
 
@@ -337,7 +337,7 @@ namespace FsLocalizationPlugin
                 {
                     reader.Position = stringsOffset + offsets[i] + 8;
 
-                    string str = reader.ReadNullTerminatedString();
+                    string str = reader.ReadNullTerminatedOneBytePerCharString();
                     string dstStr = "";
 
                     for (int j = 0; j < str.Length; j++)
