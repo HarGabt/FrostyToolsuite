@@ -25,12 +25,17 @@ namespace SoundEditorPlugin
         [DisplayName("Auto Remix Audio on Import")]
         [Description("Remix imported audio to match the parent channel count. (Ex: stereo track is downmixed to mono if channel count = 1 and vice-versa.) Enabling this may fix sound output in the game.")]
         public bool AutoRemixOnImport { get; set; } = true;
+        [Category("Editor")]
+        [DisplayName("Report on Missing Chunk")]
+        [Description("Reports to log on missing chunk file(s) when opening LocalizedWaveAsset if the game happens to be missing them due to user having downloaded only one language pack for the game.")]
+        public bool MissingChunks { get; set; } = true;
 
         public override void Load()
         {
             Volume = Config.Get<float>("SoundVolume", 20.0f);
             ForceStereo = Config.Get<bool>("ForceStereo", true);
             AutoRemixOnImport = Config.Get<bool>("AutoRemixOnImport", true);
+            MissingChunks = Config.Get<bool>("MissingChunks", false);
         }
 
         public override void Save()
@@ -38,6 +43,7 @@ namespace SoundEditorPlugin
             Config.Add("SoundVolume", Volume);
             Config.Add("ForceStereo", ForceStereo);
             Config.Add("AutoRemixOnImport", AutoRemixOnImport);
+            Config.Add("MissingChunks", MissingChunks);
             Config.Save();
         }
 

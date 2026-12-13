@@ -379,7 +379,7 @@ namespace SoundEditorPlugin
 
             if (missingChunkCount > 0)
             {
-                logger.LogWarning("{0} of {1} chunks of {2} are not available and will be skipped",
+                logger.LogWarning("{0} of {1} chunks of {2} are not available and will be skipped. Missing language files?",
                     missingChunkCount, newWave.Chunks.Count, assetName);
             }
 
@@ -711,9 +711,14 @@ namespace SoundEditorPlugin
             track.VariationIndex = index - 1;
             track.SegmentCount = (int)runtimeVariation.SegmentCount;
 
+            bool MissingChunks = Config.Get<bool>("MissingChunks", false);
             if (!chunkStreams.TryGetValue(track.ChunkId, out Stream chunkStream) || chunkStream == null)
             {
-                logger.LogWarning($"[LoadTrackFromNewWave] Chunk {track.ChunkId} is not available. Skipping track.");
+                if (MissingChunks) // I added this so user's log doesn't get flooded with this
+                {
+                    logger.LogWarning($"[LoadTrackFromNewWave] Chunk {track.ChunkId} is not available. Skipping track."); 
+                }
+                    
                 return null;
             }
 
