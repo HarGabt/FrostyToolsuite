@@ -5,6 +5,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Text;
 
 namespace FrostySdk.IO
 {
@@ -114,14 +115,14 @@ namespace FrostySdk.IO
                 {
                     if (m_strings[i] == stringToAdd)
                         break;
-                    offset += (uint)(m_strings[i].Length + 1);
+                    offset += (uint)(Encoding.UTF8.GetByteCount(m_strings[i]) + 1);
                 }
             }
             else
             {
                 offset = m_stringsLength;
                 m_strings.Add(stringToAdd);
-                m_stringsLength += (uint)(stringToAdd.Length + 1);
+                m_stringsLength += (uint)(Encoding.UTF8.GetByteCount(stringToAdd) + 1);
             }
 
             return offset;
@@ -2038,14 +2039,14 @@ namespace FrostySdk.IO
                 {
                     if (strings[i] == stringToAdd)
                         break;
-                    offset += (uint)(strings[i].Length + 1);
+                    offset += (uint)(Encoding.UTF8.GetByteCount(strings[i]) + 1);
                 }
             }
             else
             {
                 offset = m_stringsLength;
                 strings.Add(stringToAdd);
-                m_stringsLength += (uint)(stringToAdd.Length + 1);
+                m_stringsLength += (uint)(Encoding.UTF8.GetByteCount(stringToAdd) + 1);
             }
 
             return offset;

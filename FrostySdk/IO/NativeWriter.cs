@@ -9,8 +9,10 @@ namespace FrostySdk.IO
         public long Position { get => BaseStream.Position; set => BaseStream.Position = value; }
         public long Length => BaseStream.Length;
 
+        // NativeReader reads strings as UTF-8, so they have to be written as UTF-8 as well; the ANSI
+        // encoding of the system loses every character outside of its code page on the round trip
         public NativeWriter(Stream inStream, bool leaveOpen = false, bool wide = false)
-            : base(inStream, (wide) ? Encoding.Unicode : Encoding.Default, leaveOpen)
+            : base(inStream, (wide) ? Encoding.Unicode : Encoding.UTF8, leaveOpen)
         {
         }
 

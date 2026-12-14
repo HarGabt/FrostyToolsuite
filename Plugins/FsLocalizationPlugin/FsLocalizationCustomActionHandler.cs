@@ -268,7 +268,9 @@ namespace FsLocalizationPlugin
                 writer.Write(ids.Count);
                 writer.Write(0x8C); // dataOffset
                 writer.Write((uint)(0x8C + (8 * ids.Count))); // stringOffset
-                writer.WriteNullTerminatedString(tag);
+                // the tag is read as one byte per character, so it has to be written the same way:
+                // encoding it as UTF-8 would grow the header past the fixed 0x8C offset
+                writer.WriteNullTerminatedOneBytePerCharString(tag);
                 while (writer.Position < 0x8C + 8)
                     writer.Write((byte)0x00);
 

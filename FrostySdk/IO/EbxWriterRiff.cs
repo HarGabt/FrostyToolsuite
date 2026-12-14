@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using FrostySdk.Managers.Entries;
 
 namespace FrostySdk.IO
@@ -1748,14 +1749,14 @@ namespace FrostySdk.IO
                 {
                     if (m_strings[i] == stringToAdd)
                         break;
-                    offset += (uint)(m_strings[i].Length + 1);
+                    offset += (uint)(Encoding.UTF8.GetByteCount(m_strings[i]) + 1);
                 }
             }
             else
             {
                 offset = m_stringsLength;
                 m_strings.Add(stringToAdd);
-                m_stringsLength += (uint)(stringToAdd.Length + 1);
+                m_stringsLength += (uint)(Encoding.UTF8.GetByteCount(stringToAdd) + 1);
             }
 
             return offset;
