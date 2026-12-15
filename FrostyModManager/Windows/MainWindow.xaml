@@ -661,6 +661,7 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="33"/>
                             <RowDefinition Height="2"/>
+                            <RowDefinition Height="30"/>
                             <RowDefinition Height="3*"/>
                         </Grid.RowDefinitions>
 
@@ -918,7 +919,16 @@
 
                         <Grid Grid.Row="1" Height="2" Background="{StaticResource ControlBackground}"/>
 
-                        <ctrl:FrostyDetachedTabControl Grid.Row="2" x:Name="tabContent" Foreground="{StaticResource FontColor}" Grid.ColumnSpan="2"/>
+                        <Border Grid.Row="2" BorderBrush="{StaticResource ControlBackground}" BorderThickness="0,0,0,2" Visibility="{Binding IsSelected, ElementName=appliedModsTabItem, Converter={StaticResource booleanToVisibilityConverter}}">
+                            <ctrl:FrostyWatermarkTextBox x:Name="appliedModsFilterTextBox"
+                                                         WatermarkText="Filter"
+                                                         BorderThickness="1"
+                                                         Margin="1,1,1,0"
+                                                         VerticalContentAlignment="Center"
+                                                         KeyUp="appliedModsFilterTextBox_KeyUp"/>
+                        </Border>
+
+                        <ctrl:FrostyDetachedTabControl Grid.Row="3" x:Name="tabContent" Foreground="{StaticResource FontColor}" Grid.ColumnSpan="2"/>
                     </Grid>
                 </ctrl:FrostyDockablePanel>
             </Grid>

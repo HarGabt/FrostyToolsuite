@@ -526,6 +526,9 @@ namespace FrostyModManager
             if (selectedPack == null)
                 return;
 
+            appliedModsFilterTextBox.Text = string.Format("");
+            RefreshAppliedModsFilter();
+
             selectedPack.AppliedModsUpdated += SelectedProfile_AppliedModsUpdated;
             selectedPack.Refresh();
 
@@ -1661,6 +1664,7 @@ namespace FrostyModManager
             if (tabControl.SelectedItem == conflictsTabItem)
                 UpdateConflicts();
 
+            RefreshAppliedModsFilter();
             conflictsTabItem.Visibility = Visibility.Visible;
         }
 
@@ -1920,6 +1924,25 @@ namespace FrostyModManager
         {
             if (e.Key == Key.Enter)
                 RefreshFilter();
+        }
+
+        private void appliedModsFilterTextBox_KeyUp(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+                RefreshAppliedModsFilter();
+        }
+
+        private void RefreshAppliedModsFilter()
+        {
+            if (appliedModsFilterTextBox.Text != "")
+            {
+                string filter = appliedModsFilterTextBox.Text.ToLower();
+                appliedModsList.Items.Filter = new Predicate<object>((object a) => ((FrostyAppliedMod)a).ModName.ToLower().Contains(filter));
+            }
+            else
+            {
+                appliedModsList.Items.Filter = null;
+            }
         }
 
         private void availableModsFilter_LostFocus(object sender, RoutedEventArgs e)
