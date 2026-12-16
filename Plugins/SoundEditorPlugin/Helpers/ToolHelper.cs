@@ -42,7 +42,7 @@ namespace SoundEditorPlugin.Helpers
                 Process process = new Process();
                 ProcessStartInfo processStartInfo = new ProcessStartInfo(ResourcePath + ".");
 
-                processStartInfo.Arguments = $"-sndplayer -fileformatversion1 -{codec} " +
+                processStartInfo.Arguments = $"-sndplayer -fileformatversion1 -{codec} -vbr100 -removeuserall " + // -removeuserall is more of a safety measure, -vbr100 is added so mp3s are imported with no quality loss
                     $"{(isSeekable ? "-seekable" : "")} {(remix == true ? $"-remix{(channelCount == 1 ? "mono" : "stereo")}" : "")} " +
                     $"\"{importFileName}\" -=\"{tempOutput}\"";
 
