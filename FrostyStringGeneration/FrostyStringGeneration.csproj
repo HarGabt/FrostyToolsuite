@@ -151,6 +151,24 @@
     <None Include="packages.config" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="..\FrostyModSupport\ThirdParty\libzstd.0.0.6.dll">
+      <Link>ThirdParty\libzstd.0.0.6.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\FrostyModSupport\ThirdParty\libzstd.1.1.5.dll">
+      <Link>ThirdParty\libzstd.1.1.5.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\FrostyModSupport\ThirdParty\libzstd.1.2.0.dll">
+      <Link>ThirdParty\libzstd.1.2.0.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\FrostyModSupport\ThirdParty\libzstd.1.3.4.dll">
+      <Link>ThirdParty\libzstd.1.3.4.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
     <EmbeddedResource Include="Resources\SDK\AnthemSDK.txt" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
