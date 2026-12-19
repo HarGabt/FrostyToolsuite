@@ -31,10 +31,34 @@ namespace FrostyStringGeneration
         {
             AppDomain.CurrentDomain.AssemblyResolve += CurrentDomain_AssemblyResolve;
 
+            // Collision only mode: run the hash collision check over an existing Strings.txt
+            // Usage: FrostyStringGeneration.exe <path\to\Strings.txt> [outputDirectory]
+            // The output directory defaults to the folder of the given strings file
+            if (args.Length > 0 && !string.IsNullOrWhiteSpace(args[0]))
+            {
+                try
+                {
+                    string conflictsStringsPath = Path.GetFullPath(args[0]);
+                    string conflictsOutputDir = args.Length > 1
+                        ? Path.GetFullPath(args[1])
+                        : (Path.GetDirectoryName(conflictsStringsPath) ?? ".");
+
+                    StringGenerator conflictsGenerator = new StringGenerator();
+                    conflictsGenerator.SetLogger(logger);
+                    conflictsGenerator.GenerateConflictsFromFile(conflictsStringsPath, conflictsOutputDir);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"An error occurred: {ex.Message}");
+                }
+
+                return;
+            }
+
             // Set the profile name to choose the game you want to generate strings for
-            ProfileVersion profile = ProfileVersion.NeedForSpeedUnbound;
+            ProfileVersion profile = ProfileVersion.DeadSpace;
             // Set the directory where the Strings.txt will be outputted to, including Conflicts.txt
-            string outputDirectoryPath = @"G:\";
+            string outputDirectoryPath = @"I:\";
 
             try
             {

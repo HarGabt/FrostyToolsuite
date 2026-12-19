@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 
 namespace FrostyStringGeneration
 {
@@ -96,6 +97,43 @@ namespace FrostyStringGeneration
 
             WriteToLog("All done, press any key to continue");
             Console.ReadKey();
+        }
+
+        // Runs the hash collision check over an already generated Strings.txt.
+        // No game/profile initialization is required, only the FNV1 hasher is used.
+        public void GenerateConflictsFromFile(string stringsFilePath, string outputDirectoryPath)
+        {
+            if (!File.Exists(stringsFilePath))
+            {
+                throw new FileNotFoundException("strings file not found", stringsFilePath);
+            }
+
+            WriteToLog($"Loading strings from '{stringsFilePath}'...");
+
+            int loadedCount = 0;
+            foreach (string line in File.ReadLines(stringsFilePath, Encoding.UTF8))
+            {
+                // Empty lines are not valid strings and would only add noise
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                AddToFinalStrings(line);
+                loadedCount++;
+            }
+
+            WriteToLog($"Loaded {loadedCount} strings, {_finalStrings.Count} unique hashes");
+
+            if (!Directory.Exists(outputDirectoryPath))
+            {
+                Directory.CreateDirectory(outputDirectoryPath);
+            }
+
+            string conflictsFilePath = Path.Combine(outputDirectoryPath, "Conflicts.txt");
+            WriteConflictsToFile(conflictsFilePath);
+
+            WriteToLog($"Conflicts written to '{conflictsFilePath}'");
         }
 
 
