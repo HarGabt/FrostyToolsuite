@@ -134,8 +134,8 @@ namespace FrostySdk.IO
         public List<object> Objects => sortedObjs;
         public HashSet<Guid> Dependencies => dependencies;
 
-        private HashSet<int> objsToProcessSet = new HashSet<int>();
-		private List<object> objsToProcess = new List<object>();
+        private HashSet<object> objsToProcessSet = new HashSet<object>();
+        private List<object> objsToProcess = new List<object>();
         private List<Type> typesToProcess = new List<Type>();
         private List<EbxFieldMetaAttribute> arrayTypes = new List<EbxFieldMetaAttribute>();
 
@@ -403,14 +403,13 @@ namespace FrostySdk.IO
         {
             if (add)
             {
-                int hashCode = obj.GetHashCode();
-                if (objsToProcessSet.Contains(hashCode) && objs.Contains(obj))
+                if (objsToProcessSet.Contains(obj))
                 {
                     return new List<object>();
                 }
 
-                objsToProcessSet.Add(hashCode);
-				objsToProcess.Add(obj);
+                objsToProcessSet.Add(obj);
+                objsToProcess.Add(obj);
                 objs.Add(obj);
             }
 
@@ -1037,6 +1036,7 @@ namespace FrostySdk.IO
         public List<object> Objects => sortedObjs;
         public HashSet<Guid> Dependencies => dependencies;
 
+        private HashSet<object> objsToProcessSet = new HashSet<object>();
         private List<object> objsToProcess = new List<object>();
         private List<Type> typesToProcess = new List<Type>();
         private List<EbxFieldMetaAttribute> arrayTypes = new List<EbxFieldMetaAttribute>();
@@ -1329,9 +1329,10 @@ namespace FrostySdk.IO
         {
             if (add)
             {
-                if (objsToProcess.Contains(obj))
+                if (objsToProcessSet.Contains(obj))
                     return new List<object>();
 
+                objsToProcessSet.Add(obj);
                 objsToProcess.Add(obj);
                 objs.Add(obj);
             }
