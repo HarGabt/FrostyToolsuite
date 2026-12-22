@@ -282,6 +282,9 @@ namespace SoundEditorPlugin.Resources
         private Dset[] dsets;
         private static List<byte> data = new List<byte>();
 
+        // original bytes of the resource; needed to preserve the grid arrays of the index structures
+        private byte[] originalResBytes = null;
+
         #region DataSet
         internal class SoundBankContainer
         {
@@ -421,6 +424,7 @@ namespace SoundEditorPlugin.Resources
 
             private List<Field> fields = new List<Field>();
             private List<DsetIndex> indexes = new List<DsetIndex>();
+            internal List<DsetIndex> Indexes { get { return indexes; } }
 
             public Dset(NativeReader reader)
             {
@@ -634,6 +638,7 @@ namespace SoundEditorPlugin.Resources
                     field.WriteTable(writer);
                 }
 
+                // the debug blobs used previously during testing are only informational and the game does not reference them
                 //foreach (var field in fields)
                 //field.WriteDebugTable(writer);
 
@@ -648,6 +653,16 @@ namespace SoundEditorPlugin.Resources
                         {
                             sbContainer.AddOffset("EXTRAFIELDTABLE", field, writer);
                             field.WriteTable(writer);
+                        }
+                    }
+
+                    // write the index grid arrays back, so the game can map selection rows to cells
+                    foreach (var thing in indexes)
+                    {
+                        if (thing.indexArray != null)
+                        {
+                            sbContainer.AddOffset("UNKOWNINDICES", thing, writer);
+                            writer.Write(thing.indexArray);
                         }
                     }
                 }
@@ -671,7 +686,8 @@ namespace SoundEditorPlugin.Resources
                 {
                     foreach (IndexParameterArray paramArray in index.Fields)
                     {
-                        paramArray.ElemCount = (int)elemCount;
+                        // the index parameters define the grid dimensions (e.g. 37 tracks x 3 pieces),
+                        // so their element count must not be replaced with the dset element count
                         paramArray.UpdateValuesIfStoreType0();
                     }
                 }
@@ -683,6 +699,11 @@ namespace SoundEditorPlugin.Resources
 
             public ushort FieldCount { get; set; }
             public List<IndexParameterArray> Fields { get; internal set; }
+
+            // the grid array of the index (points to item2 in the file); it is preserved
+            // on save, because the game uses it to map selection rows to grid cells
+            internal byte[] indexArray;
+            internal uint Item2 { get { return item2; } }
 
             private uint item2;
             private uint unkOffset;
@@ -942,7 +963,7 @@ namespace SoundEditorPlugin.Resources
             private byte storeType;
             private short storeParam1;
             private long storeParam2;
-            private uint tableOffset;
+            internal uint tableOffset;
 
             private byte[] table;
             private byte[] debugTable;
@@ -1247,9 +1268,16 @@ namespace SoundEditorPlugin.Resources
                                 storeParam1 = (short)((size2 << 8) | shift);
                                 storeParam2 = newValues.GetLowest();
                                 table = result2;
+                                // the debug blob stores the distinct stored values in ascending order
                                 List<long> debug = new List<long>(outDiffs);
                                 debug.Sort();
-                                debugTable = debug.ToArray().ConvertToBytes(endian);
+                                List<long> debugDistinct = new List<long>();
+                                foreach (long d in debug)
+                                {
+                                    if (debugDistinct.Count == 0 || debugDistinct[debugDistinct.Count - 1] != d)
+                                        debugDistinct.Add(d);
+                                }
+                                debugTable = debugDistinct.ToArray().ConvertToBytes(endian);
                             }
                         }
 
@@ -1380,6 +1408,12 @@ namespace SoundEditorPlugin.Resources
             {
                 resMeta = entry.ModifiedEntry.ResMeta;
             }
+
+            // save original bytes to preserve the index grid arrays on save
+            long startPos = reader.Position;
+            reader.Position = 0;
+            originalResBytes = reader.ReadBytes((int)reader.Length);
+            reader.Position = startPos;
 
             endian = reader.ReadSizedString(4).Equals("SBle") ? Endian.Little : Endian.Big;
             reader.ReadInt(endian); // size of bank
@@ -1595,7 +1629,33 @@ namespace SoundEditorPlugin.Resources
                 else
                     App.Logger.LogWarning("Unknown DataSet: " + dsets[i].NameHash.ToString("X8"));
             }
+
+            // save the grid arrays of the index structures so they can be written back on save;
+            // the game uses them to map selection rows to grid cells (e.g. music assets)
+            if (originalResBytes != null)
+            {
+                foreach (var dset in dsets)
+                {
+                    foreach (var index in dset.Indexes)
+                    {
+                        if (index.Item2 != 0)
+                        {
+                            int cells = 1;
+                            foreach (var param in index.Fields)
+                                cells *= param.ElemCount;
+                            int len = cells + 1;
+                            if (index.Item2 + len <= originalResBytes.Length)
+                            {
+                                index.indexArray = new byte[len];
+                                Array.Copy(originalResBytes, (int)index.Item2, index.indexArray, 0, len);
+                            }
+                        }
+                    }
+                }
+            }
+
         }
+
         public override byte[] SaveBytes()
         {
             data.Clear();
@@ -1684,6 +1744,7 @@ namespace SoundEditorPlugin.Resources
             UpdateElemCounts();
         }
 
+
         internal void UpdateVariations()
         {
             List<dynamic> variIds = new List<dynamic>();
@@ -1699,7 +1760,10 @@ namespace SoundEditorPlugin.Resources
                 if (vari.IsStream)
                 {
                     schunkIdxs.Add((uint)((vari.StreamChunkIndex << 1) | 0x1));
-                    mchunkIdxs.Add((uint)0);
+                    // streamed assets normally have no memory chunk, but NFS Unbound OST assets
+                    // keep the seek table of every track in one, so the index must be preserved
+                    // the raw value is (index << 1) | 1, so index 0 is stored as 1 (not 0)
+                    mchunkIdxs.Add((uint)((vari.MemoryChunkIndex << 1) | 0x1));
                 }
                 else
                 {

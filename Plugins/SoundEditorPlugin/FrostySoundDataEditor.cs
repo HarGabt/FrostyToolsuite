@@ -16,6 +16,7 @@ using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using Frosty.Core;
 using FrostySdk.Managers;
@@ -455,6 +456,7 @@ namespace SoundEditorPlugin
             volumeSlider.ValueChanged += VolumeSlider_ValueChanged;
 
             tracksListBox.SelectionChanged += TracksListBox_SelectionChanged;
+            tracksListBox.PreviewKeyDown += TracksListBox_PreviewKeyDown;
             MenuItem mi = GetTemplateChild(PART_SoundExportMenuItem) as MenuItem;
             mi.Click += SoundExportMenuItem_Click;
             mi = GetTemplateChild(PART_SoundImportMenuItem) as MenuItem;
@@ -524,6 +526,16 @@ namespace SoundEditorPlugin
                 {
                     playButton.IsEnabled = false;
                 }
+            }
+        }
+
+        private void TracksListBox_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            // ctrl+a selects every track, which is handy for batch imports
+            if (e.Key == Key.A && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                tracksListBox.SelectAll();
+                e.Handled = true;
             }
         }
 
@@ -614,22 +626,42 @@ namespace SoundEditorPlugin
             logger.Log("Exported {0} to {1}", AssetEntry.Name, filename);
         }
 
-        private void SoundImportMenuItem_Click(object sender, RoutedEventArgs e)
+        private async void SoundImportMenuItem_Click(object sender, RoutedEventArgs e)
         {
-            if (tracksListBox.SelectedItem == null)
+            if (tracksListBox.SelectedItems.Count == 0)
                 return;
 
             FrostyOpenFileDialog ofd = new FrostyOpenFileDialog("Import Sound", "Audio Files (*.mp3; *.wav; *.opus; *.snr)|*.mp3; *.wav; *.opus; *.snr", "Sound");
+            ofd.Multiselect = true;
             if (ofd.ShowDialog())
             {
                 try
                 {
-                    FrostyTaskWindow.Show("Importing track", "", (task) =>
+                    string[] importFiles = ofd.FileNames;
+
+                    // files are mapped to the selected tracks in the order they appear in the list,
+                    // so the first file replaces the first selected track and so on
+                    List<SoundDataTrack> importTracks = tracksListBox.SelectedItems.Cast<SoundDataTrack>()
+                        .OrderBy(t => TracksList.IndexOf(t))
+                        .ToList();
+
+                    FrostyTaskWindow.Show("Importing tracks", "", (task) =>
                     {
-                        Dispatcher.Invoke(delegate
+                        Dispatcher.Invoke(async () =>
                         {
-                            SoundDataTrack indexedTrack = (SoundDataTrack)tracksListBox.SelectedItem;
-                            ImportSound(ofd.FileName, indexedTrack, task);
+                            int count = Math.Min(importFiles.Length, importTracks.Count);
+
+                            if (importFiles.Length > importTracks.Count)
+                                logger.LogWarning("{0} files were selected, but only {1} tracks are selected, {2} extra files will be skipped",
+                                    importFiles.Length, importTracks.Count, importFiles.Length - importTracks.Count);
+
+                            for (int i = 0; i < count; i++)
+                            {
+                                task.Update(status: "Importing " + Path.GetFileName(importFiles[i]) + " into " + importTracks[i].Name,
+                                    progress: (i / (double)count) * 100.0d);
+
+                                await ImportSound(importFiles[i], importTracks[i], task);
+                            }
                         });
                     });
                 }
@@ -686,7 +718,74 @@ namespace SoundEditorPlugin
             return value + padding;
         }
 
-        private async void ImportSound(string importFileName, SoundDataTrack track, FrostyTaskWindow task)
+        // we rebuild the shared music stream chunk so that it only holds the audio that is still
+        // referenced by the segments, plus the newly imported one. the offsets of every segment
+        // are returned in segmentOffsets, because all of them change after compaction
+        private static byte[] CompactifyStreamChunk(byte[] existingBytes, NewWaveResource newWave, int importedSegment, byte[] newAudio, out uint[] segmentOffsets)
+        {
+            segmentOffsets = new uint[newWave.Segments.Count];
+
+            List<int> order = new List<int>();
+            for (int i = 0; i < newWave.Segments.Count; i++)
+                order.Add(i);
+            order.Sort((a, b) => newWave.Segments[a].SamplesOffset.CompareTo(newWave.Segments[b].SamplesOffset));
+
+            using (MemoryStream ms = new MemoryStream())
+            {
+                for (int i = 0; i < order.Count; i++)
+                {
+                    int segmentIndex = order[i];
+                    int start = (int)(newWave.Segments[segmentIndex].SamplesOffset & 0xFFFFFFFC);
+                    int end = (i + 1 < order.Count)
+                        ? (int)(newWave.Segments[order[i + 1]].SamplesOffset & 0xFFFFFFFC)
+                        : existingBytes.Length;
+
+                    start = Math.Min(Math.Max(start, 0), existingBytes.Length);
+                    end = Math.Min(Math.Max(end, start), existingBytes.Length);
+
+                    // the replaced track gets its new audio at the end of the chunk, so its old bytes are dropped
+                    if (segmentIndex == importedSegment)
+                        continue;
+
+                    int length = end - start;
+                    if (length > 0)
+                        ms.Write(existingBytes, start, length);
+
+                    segmentOffsets[segmentIndex] = (uint)ms.Position;
+                }
+
+                segmentOffsets[importedSegment] = (uint)ms.Position;
+                ms.Write(newAudio, 0, newAudio.Length);
+
+                return ms.ToArray();
+            }
+        }
+
+        // NFS Unbound's OST (EXC_Music_Event_01, EXC_Music_Event_02, EXC_Music_Drag and
+        // EXC_Music_Credits_01) is built much differently from every other sound asset this game has.
+        // all of the audio is stored in one big stream chunk, whilst every other chunk...
+        // ...is a seek table (.sek) the game reads through Segment.SeekTableOffset,
+        // so during import we have to update both of them
+        // whoever made this fucking system shall burn in hell, considering they weren't against putting Yodaka in Unbound
+        // Քո բերանը քունել եմ
+        private static bool IsMusicAsset(NewWaveResource newWave, SoundDataTrack track)
+        {
+            if (track.VariationIndex < 0 || track.VariationIndex >= newWave.Variations.Count)
+                return false;
+
+            if (track.SegmentIndex < 0 || track.SegmentIndex >= newWave.Segments.Count)
+                return false;
+
+            Variation variation = newWave.Variations[track.VariationIndex];
+            Segment segment = newWave.Segments[track.SegmentIndex];
+
+            return variation.IsStream
+                && (int)variation.MemoryChunkIndex != (int)variation.StreamChunkIndex
+                && segment.SeekTableFlag == 1
+                && segment.SeekTableOffset == 0;
+        }
+
+        private async Task ImportSound(string importFileName, SoundDataTrack track, FrostyTaskWindow task)
         {
             // the EA Tool only understands .wav and .mp3 natively
             // any other format like .opus, .snr, etc.. is pre-converted to a temporary WAV via vgmstream
@@ -709,12 +808,30 @@ namespace SoundEditorPlugin
             bool isSeekable = ((dynamic)Asset.RootObject).IsSeekable;
             bool shouldRemix = Config.Get<bool>("AutoRemixOnImport", true);
 
-            (byte[] spsData, byte[] seekTableData) = await ToolHelper.Instance.ImportSound(importFileName, codec, isSeekable, track.ChannelCount, shouldRemix);
-
             bool hasStreamPool = ((PointerRef)((dynamic)base.Asset.RootObject).StreamPool).Type != PointerRefType.Null;
             byte[] chunkData;
             uint seekTableOffset, samplesOffset;
             dynamic originalSoundWave = RootObject;
+
+            NewWaveResource newWave = App.AssetManager.GetResAs<NewWaveResource>(App.AssetManager.GetResEntry(((string)originalSoundWave.Name).ToLower()));
+
+            if (newWave == null)
+            {
+                logger.LogError("Unable to read the sound bank of {0}", AssetEntry.Name);
+                return;
+            }
+
+            // soundtrack assets have a different layout, so they need their own import path
+            bool isMusicAsset = IsMusicAsset(newWave, track);
+
+            // music is usually encoded at 48 kHz, so imported audio has to be resampled to match just for safety
+            int sampleRate = isMusicAsset ? 48000 : 0;
+
+            // Frostbite game like Unbound happens to address the samples of a stream chunk with a 29-bit offset,
+            //  so a music bank cannot grow past 512 MB; RokkuDayo's tool uses the same vbr preset to stay under it
+            int vbrQuality = isMusicAsset ? 60 : 100;
+
+            (byte[] spsData, byte[] seekTableData) = await ToolHelper.Instance.ImportSound(importFileName, codec, isSeekable, track.ChannelCount, shouldRemix, sampleRate, vbrQuality);
 
             int chunkIndex = track.ChunkIndex;
 
@@ -737,9 +854,10 @@ namespace SoundEditorPlugin
             // For assets with streampools, we want to add as few chunks as possible, so if there's already a chunk added for new tracks, use that
             bool hasExistingNewChunk = false;
 
-            // As far as we know, no vanilla assets with streampools have more than one chunk,
-            // so if the asset has more than one chunk, it is safe to assume the user has already added a new chunk from a previous import
-            if (hasStreamPool && originalSoundWave.Chunks.Count > 1)
+            // as far as we know, no vanilla assets with streampools have more than one chunk,
+            // so if the asset has more than one chunk, it is safe to assume the user has already added a new chunk from a previous import.
+            // music assets are the exception, since they legitimately have one chunk per track
+            if (hasStreamPool && !isMusicAsset && originalSoundWave.Chunks.Count > 1)
             {
                 soundDataChunk = originalSoundWave.Chunks[originalSoundWave.Chunks.Count - 1];
                 existingChunkEntry = App.AssetManager.GetChunkEntry(soundDataChunk.ChunkId);
@@ -757,12 +875,15 @@ namespace SoundEditorPlugin
                 hasExistingNewChunk = true;
             }
 
-            // for streampool assets new audio is always appended after the existing chunk data
+            // for streampool assets, new audio is always appended after the existing chunk data
             // so that other tracks' offsets remain valid
             // For non-streampool a new standalone chunk is created (offsetStart = 0)
             uint appendStart = (hasStreamPool || hasExistingNewChunk) ? (uint)existingChunkData.Length : 0u;
 
-            if (seekTableData != null)
+            // a music track keeps its seek table in a separate chunk, so the audio is stored on its own here
+            bool seekTableInSeparateChunk = isMusicAsset && seekTableData != null;
+
+            if (seekTableData != null && !seekTableInSeparateChunk)
             {
                 seekTableOffset = appendStart | GetSegmentOffsetFlags(isValid: true, hasStreamPool);
                 int alignedSampleOffset = AlignTo((int)appendStart + seekTableData.Length, 4);
@@ -774,21 +895,28 @@ namespace SoundEditorPlugin
             else
             {
                 chunkData = spsData;
+
+                // SamplesOffset keeps its two low bits for the flags, so a music segment...
+                // ...  has to start at a 4-byte aligned position inside the shared stream chunk
+                if (isMusicAsset)
+                {
+                    int alignedAppendStart = AlignTo((int)appendStart, 4);
+                    int padding = alignedAppendStart - (int)appendStart;
+                    if (padding > 0)
+                    {
+                        chunkData = new byte[padding + spsData.Length];
+                        Array.Copy(spsData, 0, chunkData, padding, spsData.Length);
+                        appendStart = (uint)alignedAppendStart;
+                    }
+                }
+
                 samplesOffset = appendStart | GetSegmentOffsetFlags(isValid: true, hasStreamPool);
-                seekTableOffset = 0 | GetSegmentOffsetFlags(isValid: false, hasStreamPool);
+                seekTableOffset = 0 | GetSegmentOffsetFlags(isValid: seekTableInSeparateChunk, isStreaming: false);
             }
 
             Guid newGuid = !hasStreamPool ? App.AssetManager.AddChunk(chunkData, CompressionType.None) : soundDataChunk.ChunkId;
 
             float durationInSeconds = ToolHelper.Instance.GetDurationInSecondsFromBuffer(spsData);
-
-            NewWaveResource newWave = App.AssetManager.GetResAs<NewWaveResource>(App.AssetManager.GetResEntry(((string)originalSoundWave.Name).ToLower()));
-
-            if (newWave == null)
-            {
-                logger.LogError("Unable to read the sound bank of {0}", AssetEntry.Name);
-                return;
-            }
 
             int index = 0;
             Dispatcher?.Invoke(() => { index = tracksListBox.SelectedIndex; });
@@ -800,16 +928,39 @@ namespace SoundEditorPlugin
 
             if (hasStreamPool)
             {
-                // always append new audio after the existing chunk bytes so that every other track's
-                // SamplesOffset still points to valid data. this covers both first and subsequent imports
-                using (MemoryStream ms = new MemoryStream())
+                existingChunkData.Position = 0;
+                byte[] existingChunkBytes = existingChunkData.ReadToEnd();
+
+                if (isMusicAsset)
                 {
-                    existingChunkData.Position = 0;
-                    byte[] existingChunkBytes = existingChunkData.ReadToEnd();
-                    ms.Write(existingChunkBytes, 0, existingChunkBytes.Length);
-                    ms.Write(chunkData, 0, chunkData.Length);
-                    App.AssetManager.ModifyChunk(newGuid, ms.ToArray(), CompressionType.None);
-                    chunkToModify.ChunkSize = (uint)ms.Length;
+                    // Frostbite game like Unbound only addresses the first 512 MB of a stream chunk
+                    // (SamplesOffset keeps its flags in the low bits, leaving 29 bits for the offset),
+                    // so the bank has to be rebuilt from the segments that are actually referenced.
+                    // this also drops the stalebytes of tracks that were replaced by an earlier import
+                    byte[] compactedBytes = CompactifyStreamChunk(existingChunkBytes, newWave, track.SegmentIndex, spsData, out uint[] segmentOffsets);
+
+                    for (int i = 0; i < newWave.Segments.Count; i++)
+                        newWave.Segments[i].SamplesOffset = segmentOffsets[i];
+
+                    samplesOffset = segmentOffsets[track.SegmentIndex] | GetSegmentOffsetFlags(isValid: true, hasStreamPool);
+
+                    if (compactedBytes.Length > 0x20000000)
+                        logger.LogWarning("The stream chunk is {0} bytes long, but the game only reads the first 512 MB, so some tracks may stay silent", compactedBytes.Length);
+
+                    App.AssetManager.ModifyChunk(newGuid, compactedBytes, CompressionType.None);
+                    chunkToModify.ChunkSize = (uint)compactedBytes.Length;
+                }
+                else
+                {
+                    // always append new audio after the existing chunk bytes so that every other track's
+                    // SamplesOffset still points to valid data. this covers both first and subsequent imports
+                    using (MemoryStream ms = new MemoryStream())
+                    {
+                        ms.Write(existingChunkBytes, 0, existingChunkBytes.Length);
+                        ms.Write(chunkData, 0, chunkData.Length);
+                        App.AssetManager.ModifyChunk(newGuid, ms.ToArray(), CompressionType.None);
+                        chunkToModify.ChunkSize = (uint)ms.Length;
+                    }
                 }
                 // the existing chunk is already registered in the correct bundles, no changes needed
             }
@@ -820,6 +971,42 @@ namespace SoundEditorPlugin
             }
 
             ChunkAssetEntry newAssetEntry = App.AssetManager.GetChunkEntry(newGuid);
+
+            // the seek table of a music track has to live in the chunk that the variation points at
+            // through MemoryChunkIndex, so we replace that chunk in-place to avoid growing the chunk count
+            Guid seekTableGuid = Guid.Empty;
+            ChunkAssetEntry seekTableAssetEntry = null;
+
+            if (seekTableInSeparateChunk)
+            {
+                dynamic memoryChunk = originalSoundWave.Chunks[(int)newWave.Variations[track.VariationIndex].MemoryChunkIndex];
+                ChunkAssetEntry existingSeekTableEntry = App.AssetManager.GetChunkEntry((Guid)memoryChunk.ChunkId);
+
+                if (existingSeekTableEntry != null)
+                {
+                    // replace the existing chunk (whether original or previously modified) in-place
+                    App.AssetManager.ModifyChunk(existingSeekTableEntry.Id, seekTableData, CompressionType.None);
+                    seekTableGuid = existingSeekTableEntry.Id;
+                    seekTableAssetEntry = existingSeekTableEntry;
+
+                    // the res chunks DSET stores the size of every chunk, so it has to match the
+                    // new seek table bytes, otherwise the game just rejects the chunk
+                    memoryChunk.ChunkSize = (uint)seekTableData.Length;
+                }
+                else
+                {
+                    // fallback: chunk not found, create a new one (should not happen for valid music assets)
+                    logger.LogWarning("Seek table chunk not found for variation {0}, creating new chunk", track.VariationIndex);
+                    seekTableGuid = App.AssetManager.AddChunk(seekTableData, CompressionType.None);
+
+                    dynamic seekTableChunk = Activator.CreateInstance(originalSoundWave.Chunks[0].GetType());
+                    seekTableChunk.ChunkId = seekTableGuid;
+                    seekTableChunk.ChunkSize = (uint)seekTableData.Length;
+                    originalSoundWave.Chunks.Add(seekTableChunk);
+
+                    seekTableAssetEntry = App.AssetManager.GetChunkEntry(seekTableGuid);
+                }
+            }
 
             if (chunkIsAlreadyModified)
             {
@@ -910,6 +1097,9 @@ namespace SoundEditorPlugin
                     newWave.Variations[track.VariationIndex].StreamChunkIndex = (uint)rebuiltChunkIndex;
                 else
                     newWave.Variations[track.VariationIndex].MemoryChunkIndex = (uint)rebuiltChunkIndex;
+
+                // for music assets, the seek table chunk is replaced in-place, so MemoryChunkIndex
+                // already points to the correct chunk and doesn't need updating
             }
 
             audioPlayer.Dispose();
@@ -922,6 +1112,9 @@ namespace SoundEditorPlugin
                 App.AssetManager.ModifyRes(((string)originalSoundWave.Name).ToLower(), newWave);
 
                 App.AssetManager.GetResEntry(AssetEntry.Name).LinkAsset(App.AssetManager.GetChunkEntry(newGuid));
+
+                if (seekTableAssetEntry != null)
+                    App.AssetManager.GetResEntry(AssetEntry.Name).LinkAsset(seekTableAssetEntry);
 
                 EbxAssetEntry assetEntry = AssetEntry as EbxAssetEntry;
                 assetEntry.LinkAsset(App.AssetManager.GetResEntry(AssetEntry.Name));

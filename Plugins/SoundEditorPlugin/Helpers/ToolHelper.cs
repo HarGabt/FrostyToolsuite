@@ -25,7 +25,7 @@ namespace SoundEditorPlugin.Helpers
             ToolName = "Tool";
         }
 
-        public async Task<(byte[] spsData, byte[] seekTableData)> ImportSound(string importFileName, string codec, bool isSeekable, int channelCount, bool remix)
+        public async Task<(byte[] spsData, byte[] seekTableData)> ImportSound(string importFileName, string codec, bool isSeekable, int channelCount, bool remix, int sampleRate = 0, int vbrQuality = 100) // vbr100 so MP3s don't get compressed this bad as it was before
         {
             if (State == InitializedState.NotInitialized)
             {
@@ -42,8 +42,8 @@ namespace SoundEditorPlugin.Helpers
                 Process process = new Process();
                 ProcessStartInfo processStartInfo = new ProcessStartInfo(ResourcePath + ".");
 
-                processStartInfo.Arguments = $"-sndplayer -fileformatversion1 -{codec} -vbr100 -removeuserall " + // -removeuserall is more of a safety measure, -vbr100 is added so mp3s are imported with no quality loss
-                    $"{(isSeekable ? "-seekable" : "")} {(remix == true ? $"-remix{(channelCount == 1 ? "mono" : "stereo")}" : "")} " +
+                processStartInfo.Arguments = $"-sndplayer -fileformatversion1 -{codec} -vbr{vbrQuality} -removeuserall " + // -removeuserall is more of a safety measure
+                    $"{(sampleRate > 0 ? $"-rs{sampleRate}" : "")} {(isSeekable ? "-seekable" : "")} {(remix == true ? $"-remix{(channelCount == 1 ? "mono" : "stereo")}" : "")} " +
                     $"\"{importFileName}\" -=\"{tempOutput}\"";
 
                 processStartInfo.UseShellExecute = false;
