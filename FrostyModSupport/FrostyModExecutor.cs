@@ -452,6 +452,21 @@ namespace Frosty.ModSupport
                             }
                             else
                             {
+                                if (entry != null && entry.ExtraData == null)
+                                {
+                                    if (m_archiveData.ContainsKey(entry.Sha1))
+                                    {
+                                        m_archiveData[entry.Sha1].RefCount--;
+                                        if (m_archiveData[entry.Sha1].RefCount == 0)
+                                        {
+                                            m_archiveData.TryRemove(entry.Sha1, out _);
+                                        }
+
+                                        m_numArchiveEntries--;
+                                    }
+                                    m_modifiedEbx.TryRemove(resource.Name, out _);
+                                }
+
                                 entry = new EbxAssetEntry();
                                 extraData = new HandlerExtraData();
 
@@ -554,6 +569,21 @@ namespace Frosty.ModSupport
                             }
                             else
                             {
+                                if (entry != null && entry.ExtraData == null)
+                                {
+                                    if (m_archiveData.ContainsKey(entry.Sha1))
+                                    {
+                                        m_archiveData[entry.Sha1].RefCount--;
+                                        if (m_archiveData[entry.Sha1].RefCount == 0)
+                                        {
+                                            m_archiveData.TryRemove(entry.Sha1, out _);
+                                        }
+
+                                        m_numArchiveEntries--;
+                                    }
+                                    m_modifiedRes.TryRemove(resource.Name, out _);
+                                }
+
                                 entry = new ResAssetEntry();
                                 extraData = new HandlerExtraData();
 
@@ -660,6 +690,21 @@ namespace Frosty.ModSupport
                             }
                             else
                             {
+                                if (entry != null && entry.ExtraData == null)
+                                {
+                                    if (m_archiveData.ContainsKey(entry.Sha1))
+                                    {
+                                        m_archiveData[entry.Sha1].RefCount--;
+                                        if (m_archiveData[entry.Sha1].RefCount == 0)
+                                        {
+                                            m_archiveData.TryRemove(entry.Sha1, out _);
+                                        }
+
+                                        m_numArchiveEntries--;
+                                    }
+                                    m_modifiedChunks.TryRemove(guid, out _);
+                                }
+
                                 entry = new ChunkAssetEntry();
                                 extraData = new HandlerExtraData();
 
@@ -693,7 +738,8 @@ namespace Frosty.ModSupport
                             }
 
                             // merge new and old data together
-                            extraData.Data = extraData.Handler.Load(extraData.Data, data);
+                            if (extraData != null)
+                                extraData.Data = extraData.Handler.Load(extraData.Data, data);
                         }
                         else
                         {
