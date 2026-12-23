@@ -424,7 +424,7 @@ namespace Frosty.ModSupport
                                                         bundleFile.Offset = (int)casWriter.Position;
                                                         bundleFile.Size = (int)(writer.Length);
 
-                                                        casWriter.Write(((MemoryStream)(writer.BaseStream)).ToArray());
+                                                        ((MemoryStream)writer.BaseStream).WriteTo(casWriter.BaseStream);
                                                     }
                                                 }
 
