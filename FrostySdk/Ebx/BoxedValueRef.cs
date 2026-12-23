@@ -38,6 +38,7 @@ namespace FrostySdk.Ebx
         public EbxFieldType Type => type;
         public EbxFieldType ArrayType => subType;
         public EbxFieldCategory Category => category;
+        public Guid TypeGuid => typeGuid;
         public string TypeString
         {
             get
@@ -58,6 +59,7 @@ namespace FrostySdk.Ebx
         private EbxFieldType type;
         private EbxFieldType subType;
         private EbxFieldCategory category;
+        private Guid typeGuid;
 
         public BoxedValueRef()
         {
@@ -82,6 +84,12 @@ namespace FrostySdk.Ebx
             type = intype;
             subType = insubtype;
             category = incategory;
+        }
+
+        public BoxedValueRef(object inval, EbxFieldType intype, EbxFieldType insubtype, EbxFieldCategory incategory, Guid intypeGuid)
+            : this(inval, intype, insubtype, incategory)
+        {
+            typeGuid = intypeGuid;
         }
 
         public void SetValue(object invalue)

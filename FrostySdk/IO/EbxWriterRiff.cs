@@ -456,6 +456,11 @@ namespace FrostySdk.IO
                                 }
                             }
                         }
+                        else if (pi.PropertyType == typeof(BoxedValueRef))
+                        {
+                            // [SDK fix] links inside boxed values need their import too
+                            retObjects.AddRange(ExtractBoxedValue(((BoxedValueRef)pi.GetValue(obj))?.Value));
+                        }
                         else if (arrayType.GenericTypeArguments[0].Namespace == "FrostySdk.Ebx" && arrayType.GenericTypeArguments[0].BaseType != typeof(Enum))
                         {
                             for (int i = 0; i < count; i++)
@@ -537,6 +542,93 @@ namespace FrostySdk.IO
             }
 
             return retObjects;
+        }
+
+        private List<object> ExtractBoxedValue(object value)
+        {
+            List<object> retObjects = new List<object>();
+            if (value is PointerRef pointer)
+            {
+                if (pointer.Type == PointerRefType.Internal)
+                {
+                    retObjects.Add(pointer.Internal);
+                }
+                else if (pointer.Type == PointerRefType.External && !m_imports.Contains(pointer.External))
+                {
+                    m_imports.Add(pointer.External);
+                }
+            }
+            else if (value is IList list)
+            {
+                foreach (object item in list)
+                {
+                    retObjects.AddRange(ExtractBoxedValue(item));
+                }
+            }
+            else if (value is BoxedValueRef inner)
+            {
+                retObjects.AddRange(ExtractBoxedValue(inner.Value));
+            }
+            else if (value != null && value.GetType().GetCustomAttribute<EbxClassMetaAttribute>()?.Type == EbxFieldType.Struct)
+            {
+                retObjects.AddRange(ExtractClass(value.GetType(), value, false));
+            }
+            return retObjects;
+        }
+
+        private void ProcessBoxedValue(BoxedValueRef boxedValueRef)
+        {
+            if (boxedValueRef?.Value == null)
+            {
+                return;
+            }
+
+            if (boxedValueRef.Type == EbxFieldType.Array)
+            {
+                // the game lists the item class of a boxed list even when the list is empty
+                Type itemType = boxedValueRef.Value.GetType().GenericTypeArguments[0];
+                if ((boxedValueRef.ArrayType == EbxFieldType.Struct || boxedValueRef.ArrayType == EbxFieldType.Enum)
+                    && FindExistingClass(itemType) == -1)
+                {
+                    AddClass(itemType.Name, itemType);
+                }
+
+                if (boxedValueRef.ArrayType == EbxFieldType.Struct)
+                {
+                    foreach (object elemObj in (IList)boxedValueRef.Value)
+                    {
+                        ProcessClass(itemType, elemObj);
+                    }
+                }
+                else if (boxedValueRef.ArrayType == EbxFieldType.BoxedValueRef)
+                {
+                    foreach (object elemObj in (IList)boxedValueRef.Value)
+                    {
+                        ProcessBoxedValue((BoxedValueRef)elemObj);
+                    }
+                }
+                return;
+            }
+
+            if (boxedValueRef.Type != EbxFieldType.Struct && boxedValueRef.Type != EbxFieldType.Enum)
+            {
+                return;
+            }
+
+            Type valueRefType = boxedValueRef.Value.GetType();
+            if (FindExistingClass(valueRefType) != -1)
+            {
+                return;
+            }
+
+            if (boxedValueRef.Type == EbxFieldType.Struct)
+            {
+                ProcessClass(valueRefType, boxedValueRef.Value);
+            }
+            else
+            {
+                AddClass(valueRefType.Name, valueRefType);
+            }
         }
 
         private ushort ProcessClass(Type objType, object obj, bool shouldAddType = true, bool isBaseType = false)
@@ -647,57 +739,7 @@ namespace FrostySdk.IO
                         break;
 
                     case EbxFieldType.BoxedValueRef:
-                        {
-                            BoxedValueRef boxedValueRef = (BoxedValueRef)pi.GetValue(obj);
-                            if (boxedValueRef.Value == null)
-                            {
-                                break;
-                            }
-
-                            if (boxedValueRef.Type != EbxFieldType.Struct && boxedValueRef.Type != EbxFieldType.Array && boxedValueRef.Type != EbxFieldType.Enum)
-                            {
-                                break;
-                            }
-
-                            Type valueRefType = boxedValueRef.Value.GetType();
-                            if (boxedValueRef.Type == EbxFieldType.Array)
-                            {
-                                valueRefType = valueRefType.GenericTypeArguments[0];
-                            }
-
-                            if (FindExistingClass(valueRefType) != -1)
-                            {
-                                break;
-                            }
-
-                            if (boxedValueRef.Type == EbxFieldType.Array)
-                            {
-                                IList arrayObj = (IList)boxedValueRef.Value;
-
-                                // empty arrays shouldn't have their types processed
-                                if (arrayObj.Count == 0)
-                                {
-                                    break;
-                                }
-
-                                if (boxedValueRef.ArrayType == EbxFieldType.Struct)
-                                {
-                                    // need to iterate through elements in case some elements contain more types to process than others
-                                    foreach (object elemObj in arrayObj)
-                                    {
-                                        ProcessClass(valueRefType, elemObj);
-                                    }
-                                }
-                            }
-                            else if (boxedValueRef.Type == EbxFieldType.Struct)
-                            {
-                                ProcessClass(valueRefType, boxedValueRef.Value);
-                            }
-                            else
-                            {
-                                AddClass(valueRefType.Name, valueRefType);
-                            }
-                        }
+                        ProcessBoxedValue((BoxedValueRef)pi.GetValue(obj));
                         break;
 
                     default: break;
@@ -1021,7 +1063,12 @@ namespace FrostySdk.IO
                     }
 
                     byte alignment;
-                    if (boxedValue.ClassRef == 0xFFFF)
+                    if ((EbxFieldCategory)((boxedValue.Type >> 1) & 0xF) == EbxFieldCategory.ArrayType)
+                    {
+                        // a boxed list holds only the offset of its items
+                        alignment = 8;
+                    }
+                    else if (boxedValue.ClassRef == 0xFFFF)
                     {
                         EbxFieldType boxedValType = (EbxFieldType)((boxedValue.Type >> 5) & 0x1F);
                         switch (boxedValType)
@@ -1315,8 +1362,7 @@ namespace FrostySdk.IO
                 case EbxFieldType.BoxedValueRef:
                     {
                         BoxedValueRef value = (BoxedValueRef)obj;
-                        TypeRef typeRef = new TypeRef(value.TypeString);
-                        (ushort, ushort) tiPair = WriteTypeRef(typeRef, true, writer);
+                        (ushort, ushort) tiPair = WriteBoxedTypeRef(value, writer);
 
                         int index = m_boxedValues.Count;
                         EbxBoxedValue boxedValue = new EbxBoxedValue()
@@ -1328,13 +1374,11 @@ namespace FrostySdk.IO
                         };
 
                         m_boxedValues.Add(boxedValue);
+                        // keep the data slot next to its entry: a boxed value can hold another boxed value
+                        m_boxedValueData.Add(null);
                         if (value.Value != null)
                         {
-                            m_boxedValueData.Add(WriteBoxedValueRef(value, reflectionContext));
-                        }
-                        else
-                        {
-                            m_boxedValueData.Add(null);
+                            m_boxedValueData[index] = WriteBoxedValueRef(value, reflectionContext, reflectionId);
                         }
 
                         writer.Write((ulong)index);
@@ -1550,6 +1594,72 @@ namespace FrostySdk.IO
             }
         }
 
+        private (ushort, ushort) WriteBoxedTypeRef(BoxedValueRef value, NativeWriter writer)
+        {
+            // [SDK fix] lists and links are named the game's way: a list by its item type's array GUID, a link by its class
+            if (value.Value == null || (value.Type != EbxFieldType.Array && value.Type != EbxFieldType.Pointer))
+            {
+                return WriteTypeRef(new TypeRef(value.TypeString), true, writer);
+            }
+
+            if (value.Type == EbxFieldType.Pointer)
+            {
+                int pointerTypeIdx = GetOrAddTypeRefClass(GetBoxedTypeGuid(value));
+                writer.Write((uint)(pointerTypeIdx << 2) | 2);
+                writer.Write(0);
+                return ((ushort)(((uint)EbxFieldType.Pointer << 5) | ((uint)EbxFieldCategory.Pointer << 1) | 1), ushort.MaxValue);
+            }
+
+            EbxFieldType itemType = value.ArrayType;
+            ushort listFlags = (ushort)(((uint)itemType << 5) | ((uint)EbxFieldCategory.ArrayType << 1) | 1);
+            if (IsPrimitiveTypeRef(itemType))
+            {
+                writer.Write(listFlags | 0x80000000);
+                writer.Write(-1);
+                return (listFlags, ushort.MaxValue);
+            }
+
+            int listTypeIdx = GetOrAddTypeRefClass(GetBoxedTypeGuid(value));
+            writer.Write((uint)(listTypeIdx << 2) | 2);
+            writer.Write(0);
+
+            ushort itemClassIdx = ushort.MaxValue;
+            if (itemType == EbxFieldType.Struct || itemType == EbxFieldType.Enum)
+            {
+                itemClassIdx = (ushort)FindExistingClass(value.Value.GetType().GenericTypeArguments[0]);
+            }
+            return (listFlags, itemClassIdx);
+        }
+
+        private static Guid GetBoxedTypeGuid(BoxedValueRef value)
+        {
+            if (value.TypeGuid != Guid.Empty)
+            {
+                return value.TypeGuid;
+            }
+
+            // values made in the Editor have no GUID from a file
+            Type type = null;
+            if (value.Type == EbxFieldType.Array && value.ArrayType != EbxFieldType.Pointer)
+            {
+                type = value.Value.GetType().GenericTypeArguments[0];
+            }
+            else if (value.Value is PointerRef pointer && pointer.Type == PointerRefType.Internal)
+            {
+                type = pointer.Internal.GetType();
+            }
+            type = type ?? TypeLibrary.GetType("DataContainer");
+
+            Guid? guid = value.Type == EbxFieldType.Array
+                ? type?.GetCustomAttribute<ArrayGuidAttribute>()?.Guid
+                : type?.GetCustomAttribute<GuidAttribute>()?.Guid;
+            if (!guid.HasValue)
+            {
+                throw new InvalidDataException($"No type GUID for {value}");
+            }
+            return guid.Value;
+        }
+
         private static bool IsPrimitiveTypeRef(EbxFieldType type)
         {
             switch (type)
@@ -1661,17 +1771,23 @@ namespace FrostySdk.IO
 
         protected override byte[] WriteBoxedValueRef(BoxedValueRef value)
         {
-            return WriteBoxedValueRef(value, null);
+            return WriteBoxedValueRef(value, null, 0);
         }
 
-        private byte[] WriteBoxedValueRef(BoxedValueRef value, ReflectionContext reflectionContext)
+        private byte[] WriteBoxedValueRef(BoxedValueRef value, ReflectionContext reflectionContext, uint reflectionId)
         {
-            // @todo: Does not at all handle boxed value arrays
             using (NativeWriter writer = new NativeWriter(new MemoryStream()))
             {
                 object obj = value.Value;
                 switch (value.Type)
                 {
+                    case EbxFieldType.Array:
+                        {
+                            // the items go into the array section like any list, with the boxed value's id
+                            EbxFieldMetaAttribute listMeta = new EbxFieldMetaAttribute(EbxFieldType.Array, "", value.ArrayType);
+                            WriteArray(obj, listMeta, false, writer, reflectionId, reflectionContext);
+                        }
+                        break;
                     case EbxFieldType.TypeRef:
                         {
                             TypeRef typeRefObj = (TypeRef)obj;
@@ -2114,7 +2230,14 @@ namespace FrostySdk.IO
             writer.Position = boxedVal.Offset;
 
             EbxFieldType valueType = (EbxFieldType)((boxedVal.Type >> 5) & 0x1F);
-            FixupField(value.Value, valueType, writer);
+            if ((EbxFieldCategory)((boxedVal.Type >> 1) & 0xF) == EbxFieldCategory.ArrayType)
+            {
+                FixupArray(value.Value, writer.Position, writer);
+            }
+            else
+            {
+                FixupField(value.Value, valueType, writer);
+            }
 
             writer.Position = oldPos;
         }

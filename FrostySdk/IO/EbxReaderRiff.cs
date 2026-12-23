@@ -1,6 +1,7 @@
 ﻿using FrostySdk.Attributes;
 using FrostySdk.Ebx;
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -771,9 +772,11 @@ namespace FrostySdk.IO
                     return new BoxedValueRef();
                 }
 
-                if ((type & 0x80000000) != 0)
+                // links and lists name their type by a class entry (a list by the item type's array GUID)
+                Guid typeGuid = Guid.Empty;
+                if ((type & 0x80000000) == 0 && (type >> 2) < classGuids.Count)
                 {
-                    type &= ~0x80000000;
+                    typeGuid = classGuids[(int)(type >> 2)];
                 }
 
                 long offsetToLookup = Position - 8 + valueOffset - dataStartOffset;
@@ -785,76 +788,88 @@ namespace FrostySdk.IO
                 }
 
                 EbxBoxedValue boxedValue = boxedValues[boxedValueIndex];
-                EbxFieldType subType = EbxFieldType.Inherited;
                 EbxFieldType boxedValuetype = (EbxFieldType)((boxedValue.Type >> 5) & 0x1F);
                 EbxFieldCategory boxedValuecategory = (EbxFieldCategory)((boxedValue.Type >> 1) & 0xF);
 
-                // used when there isn't a type mask (0x80000000)
-                int classRef = (int)(type >> 2);
-                int unkVal = (int)(type & 3);
-
                 Position = offsetToLookup + dataStartOffset;
-                object value = null;
 
                 if (boxedValuecategory == EbxFieldCategory.ArrayType)
                 {
+                    // the boxed entry names the item type and the item class (none for plain values and links)
                     int arrValueOffset = ReadInt();
                     Position += arrValueOffset - 8;
                     uint arrayCount = ReadUInt();
 
-                    int sizeOfStruct = 0;
-
-                    if (boxedValue.ClassRef != ushort.MaxValue)
+                    Type itemType = GetBoxedItemType(boxedValuetype, boxedValue.ClassRef);
+                    IList list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(itemType));
+                    for (int i = 0; i < arrayCount; i++)
                     {
-                        EbxClass arrayType = GetClass(null, boxedValue.ClassRef);
-                        sizeOfStruct = arrayType.Size;
-
-                        EbxField arrayField = GetField(arrayType, arrayType.FieldIndex);
-                        value = Activator.CreateInstance(typeof(List<>).MakeGenericType(GetTypeFromEbxField(arrayField)));
-
-                        long startingPosition = Position;
-
-                        for (var i = 0; i < arrayCount; i++)
+                        object item = ReadField(null, boxedValuetype, boxedValue.ClassRef, false);
+                        if (boxedValuetype == EbxFieldType.Enum)
                         {
-                            // If array of structs, align to the next struct size. Not all structs take up their size (because why would they??)
-                            if (sizeOfStruct > 0)
-                                Position = startingPosition + (sizeOfStruct * i);
-
-                            object subValue = ReadField(arrayType, arrayField.DebugType, arrayField.ClassRef, false);
-                            value.GetType().GetMethod("Add").Invoke(value, new object[] { subValue });
+                            item = Enum.ToObject(itemType, item);
                         }
-                        subType = arrayField.DebugType;
+                        list.Add(item);
+
+                        if (boxedValuetype == EbxFieldType.Pointer || boxedValuetype == EbxFieldType.CString)
+                        {
+                            Pad(8);
+                        }
                     }
-                    else
-                    {
-                        subType = boxedValuetype;
-                    }
+                    return new BoxedValueRef(list, EbxFieldType.Array, boxedValuetype, boxedValuecategory, typeGuid);
                 }
-                else
+
+                object value = ReadField(null, boxedValuetype, boxedValue.ClassRef);
+                if (boxedValuetype == EbxFieldType.Enum)
                 {
-                    value = ReadField(null, boxedValuetype, boxedValue.ClassRef);
-                    Type objType = value.GetType();
-                    EbxClassMetaAttribute cta = objType.GetCustomAttribute<EbxClassMetaAttribute>();
-                    if (boxedValuetype == EbxFieldType.Enum)
-                    {
-                        object tmpValue = value;
-                        EbxClass enumClass = GetClass(null, boxedValue.ClassRef);
-                        try
-                        {
-                            value = Enum.Parse(GetType(enumClass), tmpValue.ToString());
-                        }
-                        catch (ArgumentNullException e)
-                        {
-                            value = tmpValue;
-                        }
-                    }
+                    object tmpValue = value;
+                    EbxClass enumClass = GetClass(null, boxedValue.ClassRef);
+                    value = Enum.Parse(GetType(enumClass), tmpValue.ToString());
                 }
-                
-                return new BoxedValueRef(value, boxedValuetype, subType, boxedValuecategory);
+
+                return new BoxedValueRef(value, boxedValuetype, EbxFieldType.Inherited, boxedValuecategory, typeGuid);
             }
             finally
             {
                 Position = curPos;
+            }
+        }
+        private Type GetBoxedItemType(EbxFieldType itemType, ushort classRef)
+        {
+            switch (itemType)
+            {
+                case EbxFieldType.Struct:
+                case EbxFieldType.Enum:
+                    {
+                        Type type = GetType(GetClass(null, classRef));
+                        if (type == null)
+                        {
+                            throw new InvalidDataException($"Boxed list item class {classRef} is not in the SDK");
+                        }
+                        return type;
+                    }
+                case EbxFieldType.Pointer: return typeof(PointerRef);
+                case EbxFieldType.CString: return typeof(CString);
+                case EbxFieldType.String: return typeof(string);
+                case EbxFieldType.FileRef: return typeof(FileRef);
+                case EbxFieldType.TypeRef:
+                case EbxFieldType.Delegate: return typeof(TypeRef);
+                case EbxFieldType.ResourceRef: return typeof(ResourceRef);
+                case EbxFieldType.BoxedValueRef: return typeof(BoxedValueRef);
+                case EbxFieldType.Boolean: return typeof(bool);
+                case EbxFieldType.Int8: return typeof(sbyte);
+                case EbxFieldType.UInt8: return typeof(byte);
+                case EbxFieldType.Int16: return typeof(short);
+                case EbxFieldType.UInt16: return typeof(ushort);
+                case EbxFieldType.Int32: return typeof(int);
+                case EbxFieldType.UInt32: return typeof(uint);
+                case EbxFieldType.Int64: return typeof(long);
+                case EbxFieldType.UInt64: return typeof(ulong);
+                case EbxFieldType.Float32: return typeof(float);
+                case EbxFieldType.Float64: return typeof(double);
+                case EbxFieldType.Guid: return typeof(Guid);
+                case EbxFieldType.Sha1: return typeof(Sha1);
+                default: throw new InvalidDataException($"Unhandled boxed list item type: {itemType}");
             }
         }
     }
