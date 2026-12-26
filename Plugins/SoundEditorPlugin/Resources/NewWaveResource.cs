@@ -1253,7 +1253,10 @@ namespace SoundEditorPlugin.Resources
 
                             byte[] result3 = writer.ToByteArray();
 
-                            if (storeType != 0x02 && (storeType == 0x03 || result3.Length < result2.Length))
+                            // NFS Unbound in my experience only ever stores type 3 (key-value) fields it created itself,
+                            // so a field that was not type 3 in the vanilla bank must stay type 2,
+                            // otherwise the game fails to parse the bank and the asset stays silent
+                            if (storeType == 0x03 && result3.Length < result2.Length)
                             {
                                 storeType = 0x03;
                                 storeParam1 = (short)((size3 << 8) | bits);
@@ -1760,10 +1763,10 @@ namespace SoundEditorPlugin.Resources
                 if (vari.IsStream)
                 {
                     schunkIdxs.Add((uint)((vari.StreamChunkIndex << 1) | 0x1));
-                    // streamed assets normally have no memory chunk, but NFS Unbound OST assets
-                    // keep the seek table of every track in one, so the index must be preserved
-                    // the raw value is (index << 1) | 1, so index 0 is stored as 1 (not 0)
-                    mchunkIdxs.Add((uint)((vari.MemoryChunkIndex << 1) | 0x1));
+                    // the low bit means "USED" flag: vanilla banks write 0 for streamed variations
+                    // that have no memory chunk, so index 0 must stay 0 rather than being stored as 1
+                    // (which would mark chunk 0 as used)
+                    mchunkIdxs.Add(vari.MemoryChunkIndex == 0 ? 0u : (uint)((vari.MemoryChunkIndex << 1) | 0x1));
                 }
                 else
                 {

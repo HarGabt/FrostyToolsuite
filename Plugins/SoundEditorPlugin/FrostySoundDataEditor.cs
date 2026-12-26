@@ -851,29 +851,13 @@ namespace SoundEditorPlugin
             logger.Log("Importing into {0}: hasStreamPool={1} trackChunk={2} ({3}) trackSegment={4} trackVariation={5}",
                 AssetEntry.Name, hasStreamPool, track.ChunkIndex, track.ChunkId, track.SegmentIndex, track.VariationIndex);
 
-            // For assets with streampools, we want to add as few chunks as possible, so if there's already a chunk added for new tracks, use that
+            // for assets with streampools, new audio is appended in-place to the chunk the track's
+            // variation already points at, so no new chunk is ever created and the track's own chunk
+            // is always the right target. LocalizedWaveAsset may have one chunk per language
+            // (all identical mostly), so the old "more than one chunk means a previous import added it"
+            // approach must not apply to them - it would append into the wrong language chunk
+            // and repoint the variation at it, leaving the game reading the vanilla chunk
             bool hasExistingNewChunk = false;
-
-            // as far as we know, no vanilla assets with streampools have more than one chunk,
-            // so if the asset has more than one chunk, it is safe to assume the user has already added a new chunk from a previous import.
-            // music assets are the exception, since they legitimately have one chunk per track
-            if (hasStreamPool && !isMusicAsset && originalSoundWave.Chunks.Count > 1)
-            {
-                soundDataChunk = originalSoundWave.Chunks[originalSoundWave.Chunks.Count - 1];
-                existingChunkEntry = App.AssetManager.GetChunkEntry(soundDataChunk.ChunkId);
-
-                if (existingChunkEntry == null)
-                {
-                    logger.LogError("The chunk of {0} is not available, so the track cannot be imported", AssetEntry.Name);
-                    return;
-                }
-
-                existingChunkData = new NativeReader(App.AssetManager.GetChunk(existingChunkEntry));
-
-                chunkIndex = originalSoundWave.Chunks.Count - 1;
-
-                hasExistingNewChunk = true;
-            }
 
             // for streampool assets, new audio is always appended after the existing chunk data
             // so that other tracks' offsets remain valid
