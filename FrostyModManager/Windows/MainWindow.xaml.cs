@@ -1947,12 +1947,8 @@ namespace FrostyModManager
 
         private void availableModsFilter_LostFocus(object sender, RoutedEventArgs e)
         {
-            //RefreshFilter();
-            // J-Lyt | RefreshFilter() is no longer applied on focus loss. If the textbox contains text when focus is lost, the textbox is cleared.
-            if (availableModsFilterTextBox.Text != "")
-            {
-                availableModsFilterTextBox.Text = string.Format("");
-            }
+            // The filter text is kept on focus loss so the list stays filtered after interacting with other controls
+            RefreshFilter();
         }
 
         private void RefreshFilter()
