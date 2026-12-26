@@ -313,17 +313,30 @@ namespace Frosty.Core
                             
                             // asset is using just regular data
                             EbxAsset asset = entry.ModifiedEntry.DataObject as EbxAsset;
-                            EbxWriteFlags writeFlags = EbxWriteFlags.IncludeTransient;
-                            if (ProfilesLibrary.EbxVersion == 6)
+                            if (asset != null && asset.HasReadErrors && asset.KeptProjectData == null)
                             {
-                                // Preserve the original RIFF instance order in project saves
-                                writeFlags |= EbxWriteFlags.DoNotSort;
+                                App.Logger.LogError("{0} was left out of the project: it was not read completely, so its changes can't be saved", entry.Name);
+                                continue;
                             }
 
-                            using (EbxBaseWriter ebxWriter = EbxBaseWriter.CreateProjectWriter(new MemoryStream(), writeFlags))
+                            if (asset != null && asset.HasReadErrors)
                             {
-                                ebxWriter.WriteAsset(asset, App.AssetManager.GetAsset(entry));
-                                buf = ebxWriter.ToByteArray();
+                                buf = asset.KeptProjectData;
+                            }
+                            else
+                            {
+                                EbxWriteFlags writeFlags = EbxWriteFlags.IncludeTransient;
+                                if (ProfilesLibrary.EbxVersion == 6)
+                                {
+                                    // Preserve the original RIFF instance order in project saves
+                                    writeFlags |= EbxWriteFlags.DoNotSort;
+                                }
+
+                                using (EbxBaseWriter ebxWriter = EbxBaseWriter.CreateProjectWriter(new MemoryStream(), writeFlags))
+                                {
+                                    ebxWriter.WriteAsset(asset, App.AssetManager.GetAsset(entry));
+                                    buf = ebxWriter.ToByteArray();
+                                }
                             }
                         }
 
@@ -810,6 +823,11 @@ namespace Frosty.Core
                                 {
                                     EbxAsset asset = ebxReader.ReadAsset<EbxAsset>();
                                     entry.ModifiedEntry.DataObject = asset;
+                                    if (asset.HasReadErrors)
+                                    {
+                                        asset.KeptProjectData = data;
+                                        // App.Logger.LogWarning("{0} was not read completely, so the project keeps it as it was saved and it can't be exported: {1}", record.Name, string.Join("; ", asset.ReadErrors));
+                                    }
 
                                     if (entry.IsAdded)
                                         entry.Type = asset.RootObject.GetType().Name;

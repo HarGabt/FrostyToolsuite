@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 
@@ -114,6 +115,69 @@ namespace FrostySdk.IO
             WriteString(str);
             for (int i = 0; i < (size - str.Length); i++)
                 Write((char)0x00);
+        }
+
+        // ebx text is read one byte per char, so chars up to 0xFF go back as that byte; typed chars above it go out as UTF-8 like the game's own text
+        public static byte[] GetEbxStringBytes(string str)
+        {
+            if (string.IsNullOrEmpty(str))
+                return new byte[0];
+
+            List<byte> bytes = new List<byte>(str.Length);
+            int i = 0;
+            while (i < str.Length)
+            {
+                if (str[i] <= 0xFF)
+                {
+                    bytes.Add((byte)str[i++]);
+                    continue;
+                }
+
+                int start = i;
+                while (i < str.Length && str[i] > 0xFF)
+                    i++;
+                bytes.AddRange(Encoding.UTF8.GetBytes(str.Substring(start, i - start)));
+            }
+            return bytes.ToArray();
+        }
+
+        public static int GetEbxStringByteCount(string str)
+        {
+            if (string.IsNullOrEmpty(str))
+                return 0;
+
+            int count = 0;
+            int i = 0;
+            while (i < str.Length)
+            {
+                if (str[i] <= 0xFF)
+                {
+                    count++;
+                    i++;
+                    continue;
+                }
+
+                int start = i;
+                while (i < str.Length && str[i] > 0xFF)
+                    i++;
+                count += Encoding.UTF8.GetByteCount(str.Substring(start, i - start));
+            }
+            return count;
+        }
+
+        public void WriteNullTerminatedEbxString(string str)
+        {
+            Write(GetEbxStringBytes(str));
+            Write((byte)0x00);
+        }
+
+        public void WriteFixedSizedEbxString(string str, int size)
+        {
+            byte[] bytes = GetEbxStringBytes(str);
+            int count = Math.Min(bytes.Length, size);
+            Write(bytes, 0, count);
+            for (int i = count; i < size; i++)
+                Write((byte)0x00);
         }
 
         public new void Write7BitEncodedInt(int value)

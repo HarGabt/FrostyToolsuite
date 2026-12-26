@@ -122,7 +122,10 @@ namespace Frosty.Core.IO
 
                     using (EbxBaseWriter ebxWriter = EbxBaseWriter.CreateWriter(new MemoryStream(), flags))
                     {
-                        ebxWriter.WriteAsset(entry.ModifiedEntry.DataObject as EbxAsset, App.AssetManager.GetAsset(entry));
+                        EbxAsset asset = entry.ModifiedEntry.DataObject as EbxAsset;
+                        if (asset != null && asset.HasReadErrors)
+                            throw new InvalidDataException(string.Format("{0} could not be exported: it was not read completely ({1}). Revert it to export the rest", entry.Name, asset.ReadErrors[0].TrimEnd('.')));
+                        ebxWriter.WriteAsset(asset, App.AssetManager.GetAsset(entry));
                         size = ebxWriter.Length;
                         data = Utils.CompressFile(ebxWriter.ToByteArray(), compressionOverride: compressType);
 

@@ -184,6 +184,14 @@ namespace Frosty.Core.Controls
                         });
                     }
 
+                    if (asset != null && asset.HasReadErrors)
+                    {
+                        App.Logger.LogWarning("{0} was not read completely, so its changes aren't saved and it can't be exported: {1}", entry.Name, string.Join("; ", asset.ReadErrors));
+                        FrostyMessageBox.Show(
+                            string.Format("Part of {0} could not be read. Frosty won't write it again, because the values it couldn't read would be written as defaults.\n\nChanges you make to it are not saved, and a mod export stops with an error until it is reverted. The log has the details.", entry.Name),
+                            "Frosty Editor");
+                    }
+
                     int totalCount = asset.Dependencies.Count();
                     int index = 0;
 

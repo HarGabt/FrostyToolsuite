@@ -227,9 +227,16 @@ namespace Frosty.Core
                     flags |= EbxWriteFlags.DoNotSort;
                 }
 
+                EbxAsset ebx = App.AssetManager.GetEbx(entry);
+                if (ebx.HasReadErrors)
+                {
+                    App.Logger.LogError("{0} can't be exported to .bin: it was not read completely ({1})", entry.Name, ebx.ReadErrors[0].TrimEnd('.'));
+                    return;
+                }
+
                 using (EbxBaseWriter writer = EbxBaseWriter.CreateWriter(new MemoryStream(), flags))
                 {
-                    writer.WriteAsset(App.AssetManager.GetEbx(entry), App.AssetManager.GetAsset(entry));
+                    writer.WriteAsset(ebx, App.AssetManager.GetAsset(entry));
                     using (NativeWriter fileWriter = new NativeWriter(new FileStream(path, FileMode.Create, FileAccess.Write)))
                         ((MemoryStream)writer.BaseStream).WriteTo(fileWriter.BaseStream);
                 }
