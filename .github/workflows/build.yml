@@ -53,6 +53,8 @@ jobs:
           -p:OutputPath="${{ matrix.project }}-${{ github.sha }}"
           -p:RestorePackagesConfig=true
           -p:BuildProjectReferences=true
+          -p:DebugType=none 
+          -p:DebugSymbols=false
           -maxcpucount
           -verbosity:normal
 
