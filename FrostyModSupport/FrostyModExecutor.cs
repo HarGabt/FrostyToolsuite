@@ -3101,13 +3101,17 @@ namespace Frosty.ModSupport
         {
             using (TextWriter writer = new StreamWriter(new FileStream(AppDomain.CurrentDomain.BaseDirectory + "\\run.bat", FileMode.Create)))
             {
+                // cmd reads run.bat in the PC's own code page, which garbles non-English letters
+                if (cmdArgs.Any(l => (l.dest + l.src).Any(c => c > 127)))
+                    writer.WriteLine("@chcp 65001 >nul"); // setting up UTF-8
+                // a single % in a batch file is dropped as part of a variable
                 foreach (SymLinkStruct arg in cmdArgs)
-                    writer.WriteLine("mklink" + ((arg.isFolder) ? "/D " : " ") + "\"" + arg.dest + "\" \"" + arg.src + "\"");
+                    writer.WriteLine("mklink" + ((arg.isFolder) ? "/D " : " ") + "\"" + arg.dest.Replace("%", "%%") + "\" \"" + arg.src.Replace("%", "%%") + "\"");
             }
 
             // create data and update symbolic links
-            ExecuteProcess("cmd.exe", "/C \"" + AppDomain.CurrentDomain.BaseDirectory + "\\run.bat\"", true, true);
-            
+            // /S and the outer quotes keep a Frosty folder with & in its path in one piece
+            ExecuteProcess("cmd.exe", "/S /C \"\"" + AppDomain.CurrentDomain.BaseDirectory + "\\run.bat\"\"", true, true);
 
             // delete batch
             if (File.Exists("run.bat"))
