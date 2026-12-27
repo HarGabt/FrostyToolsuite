@@ -559,12 +559,16 @@ namespace LocalizedStringPlugin
 
             HashSet<string> stringIdSet = new HashSet<string>(stringIds.Select(id => id.ToString("X").ToLower()));
             Dictionary<string, StringBuilder> stringInfo = new Dictionary<string, StringBuilder>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> stringHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // string id a hash was found under, taken from the CString an asset referenced the string with
+            Dictionary<string, string> stringIDs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (uint stringId in stringIds)
             {
                     string key = stringId.ToString("X").ToLower();
                     string displayText = db.GetString(stringId) ?? string.Empty;
-                    stringInfo[key] = new StringBuilder($"{stringId:X8}, \"{displayText.Replace("\r", "").Replace("\n", " ")}\"");
+                    stringHeaders[key] = $"{stringId:X8}, \"{displayText.Replace("\r", "").Replace("\n", " ")}\"";
+                    stringInfo[key] = new StringBuilder();
                 }
 
                 for (int idx = 0; idx < count; idx++)
@@ -579,12 +583,21 @@ namespace LocalizedStringPlugin
 
                     foreach (object obj in refAsset.Objects)
                         if (obj != null)
-                            ProcessObject(obj, refEntry.Name, stringInfo, complete);
+                            ProcessObject(obj, refEntry.Name, stringInfo, stringIDs, complete);
                 }
 
                 using (StreamWriter writer = new StreamWriter(sfd.FileName))
-                    foreach (StringBuilder sb in stringInfo.Values)
-                        writer.WriteLine(sb.ToString());
+                    foreach (KeyValuePair<string, StringBuilder> pair in stringInfo)
+                    {
+                        string stringId;
+                        string header = stringHeaders[pair.Key];
+
+                        if (stringIDs.TryGetValue(pair.Key, out stringId))
+                            header += ", " + stringId;
+
+                        writer.WriteLine(header);
+                        writer.Write(pair.Value.ToString());
+                    }
             });
 
             App.Logger.Log("Localized strings usage saved to {0}", sfd.FileName);
@@ -592,6 +605,7 @@ namespace LocalizedStringPlugin
 
         private void ProcessObject(object obj, string assetName,
             Dictionary<string, StringBuilder> stringInfo,
+            Dictionary<string, string> stringIDs,
             HashSet<string> alreadyDone)
         {
             Type type = obj.GetType();
@@ -604,7 +618,7 @@ namespace LocalizedStringPlugin
                 {
                     string key = uintHash.ToString("X").ToLower();
                     if (stringInfo.ContainsKey(key) && alreadyDone.Add(key))
-                        stringInfo[key].AppendLine().Append($"           -{assetName}");
+                        stringInfo[key].Append($"           -{assetName}").AppendLine();
                 }
             }
 
@@ -618,8 +632,13 @@ namespace LocalizedStringPlugin
                     if (string.IsNullOrEmpty(stringValue)) continue;
 
                     string key = HashStringId(stringValue).ToString("X").ToLower();
-                    if (stringInfo.ContainsKey(key) && alreadyDone.Add(key))
-                        stringInfo[key].AppendLine().Append($"          -{assetName}");
+                    if (stringInfo.ContainsKey(key))
+                    {
+                        RecordStringId(stringIDs, key, stringValue);
+
+                        if (alreadyDone.Add(key))
+                            stringInfo[key].Append($"          -{assetName}").AppendLine();
+                    }
 
                     continue;
                 }
@@ -638,9 +657,23 @@ namespace LocalizedStringPlugin
                     if (string.IsNullOrEmpty(stringValue)) continue;
 
                     string key = HashStringId(stringValue).ToString("X").ToLower();
-                    if (stringInfo.ContainsKey(key) && alreadyDone.Add(key))
-                        stringInfo[key].AppendLine().Append($"          -{assetName}");
+                    if (stringInfo.ContainsKey(key))
+                    {
+                        RecordStringId(stringIDs, key, stringValue);
+
+                        if (alreadyDone.Add(key))
+                            stringInfo[key].Append($"          -{assetName}").AppendLine();
+                    }
                 }
+            }
+        }
+
+        private static void RecordStringId(Dictionary<string, string> stringIDs, string key, string stringValue)
+        {
+            if (!stringIDs.TryGetValue(key, out string existing) ||
+                (stringValue.StartsWith("ID_") && !existing.StartsWith("ID_")))
+            {
+                stringIDs[key] = stringValue;
             }
         }
 
