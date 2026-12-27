@@ -571,6 +571,13 @@ namespace LocalizedStringPlugin
                     stringInfo[key] = new StringBuilder();
                 }
 
+                // localized strings can also be buried inside the res of an asset
+                Dictionary<string, ResAssetEntry> stringResEntries = new Dictionary<string, ResAssetEntry>(StringComparer.OrdinalIgnoreCase);
+                foreach (ResAssetEntry resEntry in App.AssetManager.EnumerateRes())
+                {
+                    stringResEntries[resEntry.Name] = resEntry;
+                }
+
                 for (int idx = 0; idx < count; idx++)
                 {
                     EbxAssetEntry refEntry = entries[idx];
@@ -584,6 +591,10 @@ namespace LocalizedStringPlugin
                     foreach (object obj in refAsset.Objects)
                         if (obj != null)
                             ProcessObject(obj, refEntry.Name, stringInfo, stringIDs, complete);
+
+                    ResAssetEntry linkedRes;
+                    if (stringResEntries.TryGetValue(refEntry.Name, out linkedRes))
+                        ScanResForStrings(linkedRes, refEntry.Name, stringInfo, stringIDs, complete);
                 }
 
                 using (StreamWriter writer = new StreamWriter(sfd.FileName))
@@ -675,6 +686,62 @@ namespace LocalizedStringPlugin
             {
                 stringIDs[key] = stringValue;
             }
+        }
+
+        // the res of an asset can hold string references that the ebx does not expose
+        private void ScanResForStrings(ResAssetEntry resEntry, string assetName,
+            Dictionary<string, StringBuilder> stringInfo,
+            Dictionary<string, string> stringIDs,
+            HashSet<string> alreadyDone)
+        {
+            byte[] data;
+            try
+            {
+                using (Stream stream = App.AssetManager.GetRes(resEntry))
+                    data = NativeReader.ReadInStream(stream);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning($"Failed to read res {resEntry.Name}: {ex.Message}");
+                return;
+            }
+
+            foreach (string stringValue in ExtractStrings(data))
+            {
+                string key = HashStringId(stringValue).ToString("X").ToLower();
+                if (!stringInfo.ContainsKey(key)) continue;
+
+                RecordStringId(stringIDs, key, stringValue);
+
+                if (alreadyDone.Add(key))
+                    stringInfo[key].Append($"          -{assetName}").AppendLine();
+            }
+        }
+
+        // null terminated ascii strings, the way SB resources store their string values
+        private static IEnumerable<string> ExtractStrings(byte[] data)
+        {
+            int start = -1;
+
+            for (int i = 0; i < data.Length; i++)
+            {
+                byte b = data[i];
+
+                if (b >= 0x20 && b < 0x7F)
+                {
+                    if (start < 0) start = i;
+                }
+                else
+                {
+                    if (b == 0 && start >= 0 && i - start >= 3)
+                        yield return Encoding.ASCII.GetString(data, start, i - start);
+
+                    start = -1;
+                }
+            }
+
+            if (start >= 0 && data.Length - start >= 3)
+                yield return Encoding.ASCII.GetString(data, start, data.Length - start);
         }
 
         private void RecordStringList(Dictionary<string, StringBuilder> stringInfo, ISet<string> alreadyDone, string assetEntryName, List<CString> stringListToRecord)
