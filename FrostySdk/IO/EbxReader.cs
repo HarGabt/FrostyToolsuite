@@ -666,8 +666,14 @@ namespace FrostySdk.IO
 
             if (ProfilesLibrary.EbxVersion == 4)
             {
-                // [Editor fix] 1.0.6.x projects stored the older layout with its own type tables
-                if (projectVersion < RiffProjectFormatVersion && HasEmbeddedTypeDescriptors(inStream))
+                // [Editor fix] pick the reader by the payload's actual layout, not the project version.
+                // EbxWriter writes embedded type tables (fieldTypeCount/typeNamesLen != 0) and is used for
+                // project saves since the shared-types writer was dropped; EbxWriterV2 payloads carry no
+                // type tables and need the shared-type descriptors. Gating this on projectVersion made
+                // format-17 projects (written by EbxWriter) get read by EbxReaderV2 and fail to reopen.
+
+                // if (projectVersion < RiffProjectFormatVersion && HasEmbeddedTypeDescriptors(inStream))
+                if (HasEmbeddedTypeDescriptors(inStream))
                     return new EbxReader(inStream);
 
                 return new EbxReaderV2(inStream, fs, true);
