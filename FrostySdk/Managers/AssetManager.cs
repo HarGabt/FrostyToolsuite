@@ -993,7 +993,14 @@ namespace FrostySdk.Managers
             }
             else
             {
-                ModifyRes(resRid, resource.SaveBytes(), newMeta);
+                // SaveBytes() may mutate the resource's resMeta in place (e.g. MeshSet writes
+                // startInlineRelocPos/inlineDataSize/relocTableSize into it). The meta must be
+                // copied AFTER SaveBytes() runs, otherwise a stale resMeta is stored and the
+                // game reads the reloc table from the wrong offset (crash).
+                byte[] resBytes = resource.SaveBytes();
+                byte[] updatedMeta = new byte[resource.ResourceMeta.Length];
+                Array.Copy(resource.ResourceMeta, updatedMeta, resource.ResourceMeta.Length);
+                ModifyRes(resRid, resBytes, updatedMeta);
             }
         }
 
@@ -1040,11 +1047,11 @@ namespace FrostySdk.Managers
 
             object modifiedResource = resource.SaveModifiedResource();
 
-            byte[] newMeta = new byte[resource.ResourceMeta.Length];
-            Array.Copy(resource.ResourceMeta, newMeta, resource.ResourceMeta.Length);
-
             if (modifiedResource != null && !m_resList[resName].IsAdded)
             {
+                byte[] newMeta = new byte[resource.ResourceMeta.Length];
+                Array.Copy(resource.ResourceMeta, newMeta, resource.ResourceMeta.Length);
+
                 ResAssetEntry entry = m_resList[resName];
                 if (entry.ModifiedEntry == null)
                     entry.ModifiedEntry = new ModifiedAssetEntry();
@@ -1055,7 +1062,14 @@ namespace FrostySdk.Managers
             }
             else
             {
-                ModifyRes(resName, resource.SaveBytes(), newMeta);
+                // SaveBytes() may mutate the resource's resMeta in place (e.g. MeshSet writes
+                // startInlineRelocPos/inlineDataSize/relocTableSize into it). The meta must be
+                // copied AFTER SaveBytes() runs, otherwise a stale resMeta is stored and the
+                // game reads the reloc table from the wrong offset (crash).
+                byte[] resBytes = resource.SaveBytes();
+                byte[] updatedMeta = new byte[resource.ResourceMeta.Length];
+                Array.Copy(resource.ResourceMeta, updatedMeta, resource.ResourceMeta.Length);
+                ModifyRes(resName, resBytes, updatedMeta);
             }
         }
 

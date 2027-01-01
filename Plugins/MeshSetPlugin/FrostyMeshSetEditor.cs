@@ -1529,7 +1529,7 @@ namespace MeshSetPlugin
                     string[] fileTypes = new string[] { "binary", "ascii", "obj" };
                     FrostyTaskWindow.Show("Exporting MeshSet", "", (task) =>
                     {
-                        FBXExporter exporter = new FBXExporter(task);
+                        FBXExporter exporter = new FBXExporter(task, logger);
                         exporter.ExportFBX(RootObject, sfd.FileName, settings.Version.ToString().Replace("FBX_", ""), settings.Scale.ToString(), settings.FlattenHierarchy, settings.ExportSingleLod, settings.ExportNonRenderable, skeleton, fileTypes[sfd.FilterIndex - 1], meshSets.ToArray());
                     });
 
@@ -1574,6 +1574,8 @@ namespace MeshSetPlugin
             {
                 bool bOk = false;
 
+                // skinned meshes need an external skeleton, composite meshes take their parts from
+                // the imported file, so only skinned meshes prompt for the settings
                 if (m_meshSet.Type == MeshType.MeshType_Skinned)
                 {
                     if (FrostyImportExportBox.Show<FrostyMeshImportSettings>("Import Skinned Mesh", FrostyImportExportType.Import, settings) == MessageBoxResult.OK)
@@ -1582,6 +1584,15 @@ namespace MeshSetPlugin
                         Config.Add("MeshSetImportSingleDepthSection", settings.SingleDepthSection, ConfigScope.Game);
                         Config.Add("MeshSetImportKillDepthSections", settings.KillDepthSections, ConfigScope.Game);
                         Config.Add("MeshSetImportSkeleton", settings.SkeletonAsset, ConfigScope.Game);
+                    }
+                }
+                else if (m_meshSet.Type == MeshType.MeshType_Composite)
+                {
+                    if (FrostyImportExportBox.Show<FrostyMeshImportSettings>("Import Composite Mesh", FrostyImportExportType.Import, settings) == MessageBoxResult.OK)
+                    {
+                        bOk = true;
+                        Config.Add("MeshSetImportSingleDepthSection", settings.SingleDepthSection, ConfigScope.Game);
+                        Config.Add("MeshSetImportKillDepthSections", settings.KillDepthSections, ConfigScope.Game);
                     }
                 }
                 else
@@ -1615,8 +1626,15 @@ namespace MeshSetPlugin
                                 {
                                     App.AssetManager.RevertAsset(localEntry);
                                 }
-                                
-                                logger.LogError(exp.Message);
+
+                                // surface the failure instead of only logging it, otherwise the
+                                // import looks like it succeeded while nothing was written
+                                logger.LogError(exp.ToString());
+
+                                Application.Current.Dispatcher.Invoke(() =>
+                                {
+                                    FrostyMessageBox.Show("Import failed: " + exp.Message, "MeshSet Import");
+                                });
                             }
                         });
                     });

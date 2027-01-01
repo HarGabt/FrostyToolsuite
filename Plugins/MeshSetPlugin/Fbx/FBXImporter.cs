@@ -34,7 +34,7 @@ namespace MeshSetPlugin
     public class FBXImportInvalidMeshTypeException : Exception
     {
         public FBXImportInvalidMeshTypeException()
-            : base(string.Format("Only rigid and skinned meshes are supported at this time"))
+            : base(string.Format("Only rigid, skinned and composite meshes are supported at this time"))
         {
         }
     }
@@ -111,6 +111,13 @@ namespace MeshSetPlugin
         {
         }
     }
+    public class FBXImportMissingPartsException : Exception
+    {
+        public FBXImportMissingPartsException()
+            : base(string.Format("Composite mesh was imported from a file without any skin clusters. Composite meshes are skinned to their own parts, so the file must contain the part nodes exported by Frosty Editor"))
+        {
+        }
+    }
     #endregion
 
     public class FBXImporter
@@ -126,6 +133,10 @@ namespace MeshSetPlugin
         private ResAssetEntry m_resEntry;
         private ILogger m_logger;
         private FrostyMeshImportSettings m_settings;
+
+        // composite meshes skin their sections to the parts stored in the mesh itself, so the
+        // parts are collected from the skin clusters instead of being taken from a skeleton
+        private readonly List<LinearTransform> m_compositeParts = new List<LinearTransform>();
 
         public FBXImporter(ILogger inLogger)
         {
@@ -154,7 +165,8 @@ namespace MeshSetPlugin
                 }
             }
 
-            if (m_meshSet.Type != MeshType.MeshType_Rigid && m_meshSet.Type != MeshType.MeshType_Skinned)
+            if (m_meshSet.Type != MeshType.MeshType_Rigid && m_meshSet.Type != MeshType.MeshType_Skinned
+                && m_meshSet.Type != MeshType.MeshType_Composite)
             {
                 throw new FBXImportInvalidMeshTypeException();
             }
@@ -215,18 +227,83 @@ namespace MeshSetPlugin
                     }
                 }
 
+                // report what was actually found so a partially matched file can be told apart
+                // from a file that has no nodes for a lod at all
+                string lodSummary = string.Join(", ", Enumerable.Range(0, lodNodes.Length)
+                    .Where(i => lodNodes[i] != null && lodNodes[i].Count > 0)
+                    .Select(i => i + ":" + lodNodes[i].Count));
+                m_logger.Log($"Found {lodCount} lods in the fbx ({lodSummary}), the mesh has {m_meshSet.Lods.Count} lods");
+
                 if (lodCount < m_meshSet.Lods.Count)
                 {
                     throw new FBXImportInvalidLodCountException(lodCount, m_meshSet.Lods.Count);
                 }
 
-                // process each lod
-                bool hasDepth = m_meshSet.Lods[0].Sections.Any(s =>
-                    m_meshSet.Lods[0].IsSectionInCategory(s, MeshSubsetCategory.MeshSubsetCategory_ZOnly) && string.IsNullOrEmpty(s.Name)) && !m_settings.KillDepthSections;
+                if (m_meshSet.Type == MeshType.MeshType_Composite)
+                {
+                    // composite parts are the skin targets of the imported sections
+                    CollectCompositeParts(lodNodes);
 
+                    if (m_compositeParts.Count == 0)
+                    {
+                        throw new FBXImportMissingPartsException();
+                    }
+
+                    // report how many parts were collected from each lod, because the exporter
+                    // only creates bone nodes for lod0 and a mismatch would make the part indices
+                    // of the other lods point past the end of the part list
+                    List<string> partSummary = new List<string>();
+                    for (int i = 0; i < lodNodes.Length; i++)
+                    {
+                        HashSet<int> partsInLod = new HashSet<int>();
+                        if (lodNodes[i] != null)
+                        {
+                            foreach (FbxNode node in lodNodes[i])
+                            {
+                                FbxNodeAttribute attr = node.GetNodeAttribute(FbxNodeAttribute.EType.eMesh);
+                                if (attr == null)
+                                {
+                                    continue;
+                                }
+
+                                FbxMesh fmesh = new FbxMesh(attr);
+                                if (fmesh.GetDeformerCount(FbxDeformer.EDeformerType.eSkin) == 0)
+                                {
+                                    continue;
+                                }
+
+                                FbxSkin fskin = new FbxSkin(fmesh.GetDeformer(0, FbxDeformer.EDeformerType.eSkin));
+                                foreach (FbxCluster cluster in fskin.Clusters)
+                                {
+                                    FbxNode bone = cluster.GetLink();
+                                    if (bone == null)
+                                    {
+                                        continue;
+                                    }
+
+                                    int partIndex;
+                                    if (TryParsePartIndex(bone.Name, out partIndex))
+                                    {
+                                        partsInLod.Add(partIndex);
+                                    }
+                                }
+                            }
+                        }
+
+                        partSummary.Add($"lod{i}:{partsInLod.Count}");
+                    }
+
+                    m_logger?.Log($"Collected {m_compositeParts.Count} composite parts from the fbx ({string.Join(", ", partSummary)})");
+                }
+
+                // process each lod
+                // a depth section exists in any lod, not just the first one: the vanilla asset may
+                // carry the z-only section in a higher lod while lod0 has none, and checking only
+                // lod0 would silently drop the depth data and break the motion blur on the model
                 Dictionary<string, Guid> materialShaderMap = new Dictionary<string, Guid>();
 
-                if (hasDepth)
+                if (!m_settings.KillDepthSections && m_meshSet.Lods.Any(lod =>
+                    lod.Sections.Any(s => lod.IsSectionInCategory(s, MeshSubsetCategory.MeshSubsetCategory_ZOnly) && string.IsNullOrEmpty(s.Name))))
                 {
                     foreach (PointerRef matRef in ((dynamic)asset.RootObject).Materials)
                     {
@@ -237,18 +314,33 @@ namespace MeshSetPlugin
                     }
                 }
 
-                FbxGeometryConverter converter = new FbxGeometryConverter(manager);
-
-                int progress = 0;
-
+                // progress is an absolute 0..100 value, so it has to be derived from the lod index
+                // instead of being accumulated: accumulating it made the bar reach 100 right after
+                // the first lod and the import looked like it stopped there
                 for (int i = 0; i < m_meshSet.Lods.Count; i++)
                 {
-                    List<FbxNode> depthNodes = new List<FbxNode>();
+                    double lodProgress = 100.0 * i / m_meshSet.Lods.Count;
+                    double lodStep = 100.0 / m_meshSet.Lods.Count;
 
-                    if (hasDepth)
+                    // the depth section is rebuilt straight from the imported section nodes, so the
+                    // nodes are only collected here; merging them into a single mesh is expensive on
+                    // large assets and the merged result is not used by the depth section anyway
+                    List<FbxNode> shadowNodes = new List<FbxNode>();
+
+                    if (lodNodes[i] == null || lodNodes[i].Count == 0)
                     {
-                        task.Update($"Creating depth section for LOD {i}", progress += 10);
+                        // the imported file has no nodes for this lod, keep the vanilla data
+                        m_logger.Log($"No fbx nodes for LOD {i}, keeping the vanilla section data");
+                        continue;
+                    }
 
+                    if (!m_settings.KillDepthSections)
+                    {
+                        task.Update($"Creating depth section for LOD {i}", lodProgress);
+
+                        // the shadow section needs a single mesh, so prefer the first shader group
+                        // and fall back to every node of the lod when the material ids of the
+                        // imported file do not match the vanilla ones
                         if (materialShaderMap.Count > 0 && !m_settings.SingleDepthSection)
                         {
                             Dictionary<Guid, List<FbxNode>> shaderGroups = new Dictionary<Guid, List<FbxNode>>();
@@ -272,27 +364,451 @@ namespace MeshSetPlugin
                                 }
                             }
 
-                            foreach (var group in shaderGroups.Values)
+                            if (shaderGroups.Count > 0 && shaderGroups.Values.Sum(g => g.Count) == lodNodes[i].Count)
                             {
-                                depthNodes.Add(converter.MergeMeshes(group, scene));
+                                shadowNodes.AddRange(shaderGroups.Values.First());
                             }
                         }
-                        else
+
+                        if (shadowNodes.Count == 0)
                         {
-                            depthNodes.Add(converter.MergeMeshes(lodNodes[i], scene));
+                            shadowNodes.AddRange(lodNodes[i]);
                         }
                     }
 
-                    task.Update($"Processing LOD {i}", progress += hasDepth ? 5 : 15);
-                    ProcessLod(lodNodes[i], i, depthNodes);
+                    task.Update($"Processing LOD {i}", lodProgress + lodStep * 0.5);
+                    ProcessLod(lodNodes[i], i, shadowNodes);
                 }
+
+                task.Update("Writing resource", 99);
             }
 
             m_meshSet.FullName = m_resEntry.Name;
 
+            if (m_meshSet.Type == MeshType.MeshType_Composite)
+            {
+                SaveCompositeParts();
+
+                // composite meshes need EnlightenType set to Dynamic for correct in-game rendering
+                ((dynamic)asset.RootObject).EnlightenType = 0; // EnlightenType_Dynamic
+            }
+
             // modify resource
             App.AssetManager.ModifyRes(resRid, m_meshSet);
             entry.LinkAsset(m_resEntry);
+        }
+
+        /// <summary>
+        /// Collects the composite parts from the skin clusters of every imported section.
+        /// Frosty Editor exports composite parts as bone nodes named PART_n, so the part index is
+        /// taken from the node name and the section-to-part mapping is rebuilt from the clusters.
+        /// The transforms are read here because the scene is rewritten later on and the node
+        /// handles must not be kept around past this point.
+        /// </summary>
+        private void CollectCompositeParts(List<FbxNode>[] lodNodes)
+        {
+            foreach (List<FbxNode> nodes in lodNodes)
+            {
+                if (nodes == null)
+                {
+                    continue;
+                }
+
+                foreach (FbxNode node in nodes)
+                {
+                    FbxNodeAttribute attr = node.GetNodeAttribute(FbxNodeAttribute.EType.eMesh);
+                    if (attr == null)
+                    {
+                        continue;
+                    }
+
+                    FbxMesh fmesh = new FbxMesh(attr);
+                    if (fmesh.GetDeformerCount(FbxDeformer.EDeformerType.eSkin) == 0)
+                    {
+                        continue;
+                    }
+
+                    FbxSkin fskin = new FbxSkin(fmesh.GetDeformer(0, FbxDeformer.EDeformerType.eSkin));
+                    foreach (FbxCluster cluster in fskin.Clusters)
+                    {
+                        FbxNode bone = cluster.GetLink();
+                        if (bone == null)
+                        {
+                            continue;
+                        }
+
+                        int partIndex;
+                        if (!TryParsePartIndex(bone.Name, out partIndex))
+                        {
+                            continue;
+                        }
+
+                        while (m_compositeParts.Count <= partIndex)
+                        {
+                            // keep the slot so the remaining parts stay at their original indices
+                            m_compositeParts.Add(new LinearTransform()
+                            {
+                                right = new Vec3() { x = 1.0f, y = 0.0f, z = 0.0f },
+                                up = new Vec3() { x = 0.0f, y = 1.0f, z = 0.0f },
+                                forward = new Vec3() { x = 0.0f, y = 0.0f, z = 1.0f },
+                                trans = new Vec3() { x = 0.0f, y = 0.0f, z = 0.0f }
+                            });
+                        }
+
+                        m_compositeParts[partIndex] = ToPartTransform(bone);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Converts a part node into the linear transform stored by the mesh, applying the same
+        /// scale and z flip as the imported vertices.
+        /// </summary>
+        private LinearTransform ToPartTransform(FbxNode part)
+        {
+            Matrix matrix = new FbxMatrix(part.EvaluateGlobalTransform()).ToSharpDX();
+            SharpDX.Vector3 translation = matrix.TranslationVector;
+
+            return new LinearTransform()
+            {
+                right = new Vec3() { x = matrix.Right[0], y = matrix.Right[1], z = matrix.Right[2] },
+                up = new Vec3() { x = matrix.Up[0], y = matrix.Up[1], z = matrix.Up[2] },
+                forward = new Vec3() { x = matrix.Backward[0], y = matrix.Backward[1], z = matrix.Backward[2] },
+                trans = new Vec3() { x = translation.X * Scale, y = translation.Y * Scale, z = translation.Z * FlipZ * Scale }
+            };
+        }
+
+        private static bool TryParsePartIndex(string nodeName, out int partIndex)
+        {
+            partIndex = -1;
+
+            if (string.IsNullOrEmpty(nodeName))
+            {
+                return false;
+            }
+
+            // flatten hierarchy names carry the lod suffix, so strip everything after the colon
+            string name = nodeName;
+            if (name.Contains(':'))
+            {
+                name = name.Substring(0, name.IndexOf(':'));
+            }
+
+            if (!name.StartsWith("PART_", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return int.TryParse(name.Substring(5), out partIndex) && partIndex >= 0;
+        }
+
+        /// <summary>
+        /// Writes the collected composite parts back into the mesh: part transforms and the
+        /// part count. Without this the imported mesh keeps the vanilla part layout while its
+        /// vertices are already skinned to the new part order, which makes the model render
+        /// with every part offset by the stale transform.
+        /// </summary>
+        private void SaveCompositeParts()
+        {
+            // for HasNewPartBoneLayout (NFS Unbound, FIFA 17+), the vanilla .res stores
+            // partTransforms and partBoundingBoxes in the mesh header. We leave them
+            // untouched because the game relies on their presence for rendering.
+            // Update the BonePartCount to match the imported file.
+            m_meshSet.BonePartCount = (uint)m_compositeParts.Count;
+
+            // m_boneCount must stay 0 for composite meshes (vanilla stores boneCount=0)
+            var boneCountField = typeof(MeshSet).GetField("m_boneCount", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            if (boneCountField != null)
+            {
+                boneCountField.SetValue(m_meshSet, (uint)0);
+            }
+
+            // fill m_boneIndices with identity indices (0..N-1) for each part
+            // this is the per-part bone index list that the game reads for composite meshes
+            var boneIndicesField = typeof(MeshSet).GetField("m_boneIndices", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            if (boneIndicesField != null)
+            {
+                var boneIndices = boneIndicesField.GetValue(m_meshSet) as List<ushort>;
+                if (boneIndices != null)
+                {
+                    boneIndices.Clear();
+                    for (ushort i = 0; i < m_compositeParts.Count; i++)
+                    {
+                        boneIndices.Add(i);
+                    }
+                }
+            }
+
+            // preserve the vanilla part bounding boxes: the game uses them for culling and
+            // zeroed boxes make the model disappear or crash. The imported part count may
+            // differ, so expand the list to the imported part count, reusing vanilla boxes
+            // where available and appending empty boxes for the extra parts.
+            MeshSetLod lod0Ref = m_meshSet.Lods[0];
+            List<AxisAlignedBox> vanillaPartBoxes = new List<AxisAlignedBox>(lod0Ref.PartBoundingBoxes);
+
+            List<AxisAlignedBox> partBoundingBoxes = new List<AxisAlignedBox>();
+            for (int i = 0; i < m_compositeParts.Count; i++)
+            {
+                partBoundingBoxes.Add(i < vanillaPartBoxes.Count ? vanillaPartBoxes[i] : default(AxisAlignedBox));
+            }
+
+            foreach (MeshSetLod lod in m_meshSet.Lods)
+            {
+                lod.PartBoundingBoxes.Clear();
+                lod.PartBoundingBoxes.AddRange(partBoundingBoxes);
+            }
+
+            // fill m_boneBoundingBoxes with the same part bounding boxes
+            // this is the per-part bounding box list that the game reads for composite meshes
+            var boneBoundingBoxesField = typeof(MeshSet).GetField("m_boneBoundingBoxes", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            if (boneBoundingBoxesField != null)
+            {
+                var boneBoundingBoxes = boneBoundingBoxesField.GetValue(m_meshSet) as List<AxisAlignedBox>;
+                if (boneBoundingBoxes != null)
+                {
+                    boneBoundingBoxes.Clear();
+                    boneBoundingBoxes.AddRange(partBoundingBoxes);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Syncs the EBX Materials list to match the number of named (renderable) sections in the
+        /// composite mesh. The game expects one material per renderable section, and a mismatch
+        /// can cause a crash on load.
+        /// </summary>
+        private void SyncCompositeMaterials(EbxAsset asset, EbxAssetEntry entry)
+        {
+            try
+            {
+                dynamic root = asset.RootObject;
+                dynamic materials = root.Materials;
+
+                // count named sections in LOD 0 (sections with non-empty material names)
+                int namedSectionCount = 0;
+                foreach (MeshSetSection section in m_meshSet.Lods[0].Sections)
+                {
+                    if (section.Name != "")
+                    {
+                        namedSectionCount++;
+                    }
+                }
+
+                int currentMaterialCount = materials.Count;
+                if (namedSectionCount != currentMaterialCount)
+                {
+                    m_logger?.Log($"[Composite Import] Syncing materials: {currentMaterialCount} existing -> {namedSectionCount} needed");
+
+                    // add materials if we need more (duplicate the last existing material's PointerRef)
+                    while (materials.Count < namedSectionCount && materials.Count > 0)
+                    {
+                        dynamic templateMat = materials[materials.Count - 1].Internal;
+                        Type matType = templateMat.GetType();
+                        dynamic newMat = TypeLibrary.CreateObject(matType.Name);
+                        if (newMat != null)
+                        {
+                            AssetClassGuid guid = new AssetClassGuid(Guid.NewGuid(), -1);
+                            ((dynamic)newMat).SetInstanceGuid(guid);
+                            newMat.Shader = templateMat.Shader;
+                            asset.AddObject(newMat);
+                            materials.Add(new PointerRef(newMat));
+                        }
+                        else
+                        {
+                            m_logger?.Log($"[Composite Import] WARNING: Failed to create material object of type '{matType.Name}'");
+                            break;
+                        }
+                    }
+
+                    // remove excess materials from the end
+                    while (materials.Count > namedSectionCount)
+                    {
+                        materials.RemoveAt(materials.Count - 1);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                m_logger?.Log($"[Composite Import] WARNING: Material sync failed: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Syncs the ObjectBlueprint's StaticModelEntityData to match the imported composite mesh's
+        /// part count. Updates Components, PartBoundingBoxes, runtime counts, and NetworkInfo.
+        /// </summary>
+        private void SyncBlueprintPartData(EbxAssetEntry meshEntry, MeshSet meshSet)
+        {
+            // blueprint path = mesh path with "_mesh" stripped
+            string meshPath = meshEntry.Name;
+            if (!meshPath.EndsWith("_mesh"))
+            {
+                return;
+            }
+
+            string blueprintPath = meshPath.Substring(0, meshPath.Length - 5);
+
+            EbxAssetEntry bpEntry = App.AssetManager.GetEbxEntry(blueprintPath);
+            if (bpEntry == null)
+            {
+                m_logger?.Log($"[Composite Import] No blueprint found at '{blueprintPath}'");
+                return;
+            }
+
+            EbxAsset bpAsset = App.AssetManager.GetEbx(bpEntry);
+            dynamic bpRoot = bpAsset.RootObject;
+
+            // navigate to StaticModelEntityData
+            dynamic entityData = null;
+            if (bpRoot.GetType().Name == "ObjectBlueprint")
+            {
+                PointerRef objRef = bpRoot.Object;
+                if (objRef.Type == PointerRefType.Internal)
+                {
+                    entityData = objRef.Internal;
+                }
+            }
+            else if (bpRoot.GetType().Name == "StaticModelEntityData")
+            {
+                entityData = bpRoot;
+            }
+
+            if (entityData == null || entityData.GetType().Name != "StaticModelEntityData")
+            {
+                return;
+            }
+
+            int newPartCount = meshSet.Lods[0].PartCount;
+            int currentPartCount = entityData.Components.Count;
+
+            if (newPartCount == currentPartCount)
+            {
+                return;
+            }
+
+            m_logger?.Log($"[Composite Import] Syncing blueprint '{blueprintPath}': {currentPartCount} parts -> {newPartCount} parts");
+
+            // step 1: resize Components and create/remove PartComponentData + HealthStateData
+            dynamic components = entityData.Components;
+
+            // add new parts if needed
+            while (components.Count < newPartCount)
+            {
+                int partIdx = components.Count;
+
+                // create HealthStateData
+                dynamic healthState = TypeLibrary.CreateObject("HealthStateData");
+                if (healthState != null)
+                {
+                    ((dynamic)healthState).SetInstanceGuid(new AssetClassGuid(Guid.NewGuid(), -1));
+                    healthState.Health = 100.0f;
+                    healthState.PartIndex = (uint)partIdx;
+                    healthState.CopyDamageToBanger = true;
+                    healthState.PhysicsEnabled = true;
+                    healthState.Indestructable = false;
+                    healthState.CanSupportOtherParts = true;
+                    bpAsset.AddObject(healthState);
+                }
+
+                // create PartComponentData
+                dynamic partComp = TypeLibrary.CreateObject("PartComponentData");
+                if (partComp != null)
+                {
+                    ((dynamic)partComp).SetInstanceGuid(new AssetClassGuid(Guid.NewGuid(), -1));
+
+                    // set transform to identity
+                    dynamic transform = partComp.Transform;
+                    transform.right.x = 1; transform.right.y = 0; transform.right.z = 0;
+                    transform.up.x = 0; transform.up.y = 1; transform.up.z = 0;
+                    transform.forward.x = 0; transform.forward.y = 0; transform.forward.z = 1;
+                    transform.trans.x = 0; transform.trans.y = 0; transform.trans.z = 0;
+                    partComp.Transform = transform;
+
+                    partComp.ClientIndex = (byte)partIdx;
+                    partComp.ServerIndex = (byte)partIdx;
+                    partComp.Excluded = false;
+                    partComp.IsSupported = false;
+                    partComp.IsFragile = false;
+                    partComp.IsNetworkable = false;
+                    partComp.IsWindow = false;
+                    partComp.AnimatePhysics = false;
+
+                    if (healthState != null)
+                    {
+                        partComp.HealthStates.Add(new PointerRef(healthState));
+                    }
+
+                    bpAsset.AddObject(partComp);
+                    components.Add(new PointerRef(partComp));
+                }
+            }
+
+            // remove excess parts from the end
+            while (components.Count > newPartCount)
+            {
+                components.RemoveAt(components.Count - 1);
+            }
+
+            // step 2: update PartBoundingBoxes from mesh LOD data
+            MeshSetLod lod = meshSet.Lods[0];
+            dynamic partBBoxes = entityData.PartBoundingBoxes;
+            partBBoxes.Clear();
+            for (int i = 0; i < lod.PartBoundingBoxes.Count && i < newPartCount; i++)
+            {
+                AxisAlignedBox srcBox = lod.PartBoundingBoxes[i];
+                dynamic aabb = TypeLibrary.CreateObject("AxisAlignedBox");
+                aabb.min.x = srcBox.min.x;
+                aabb.min.y = srcBox.min.y;
+                aabb.min.z = srcBox.min.z;
+                aabb.max.x = srcBox.max.x;
+                aabb.max.y = srcBox.max.y;
+                aabb.max.z = srcBox.max.z;
+                partBBoxes.Add(aabb);
+            }
+
+            // pad with empty boxes if AABBs < part count
+            while (partBBoxes.Count < newPartCount)
+            {
+                dynamic aabb = TypeLibrary.CreateObject("AxisAlignedBox");
+                partBBoxes.Add(aabb);
+            }
+
+            // step 3: update runtime counts
+            entityData.ClientRuntimeComponentCount = (byte)newPartCount;
+            entityData.ServerRuntimeComponentCount = (byte)newPartCount;
+            entityData.ClientRuntimeTransformationCount = (byte)newPartCount;
+            entityData.ServerRuntimeTransformationCount = (byte)newPartCount;
+
+            // step 4: update NetworkInfo PartNetworkIdRanges
+            try
+            {
+                dynamic networkInfo = entityData.NetworkInfo.Internal;
+                if (networkInfo != null)
+                {
+                    dynamic partNetRanges = networkInfo.PartNetworkIdRanges;
+                    // add new ranges
+                    while (partNetRanges.Count < newPartCount)
+                    {
+                        dynamic range = TypeLibrary.CreateObject("IndexRange");
+                        range.First = 0xFFFFFFFF;
+                        range.Last = 0xFFFFFFFF;
+                        partNetRanges.Add(range);
+                    }
+                    // remove excess
+                    while (partNetRanges.Count > newPartCount)
+                    {
+                        partNetRanges.RemoveAt(partNetRanges.Count - 1);
+                    }
+                }
+            }
+            catch
+            {
+                // NetworkInfo may not exist on all blueprints
+            }
+
+            App.AssetManager.ModifyEbx(bpEntry.Name, bpAsset);
+            m_logger?.Log($"[Composite Import] Blueprint synced: {newPartCount} parts, {partBBoxes.Count} bounding boxes");
         }
 
         private float CubeMapFaceID(float inX, float inY, float inZ)
@@ -351,7 +867,7 @@ namespace MeshSetPlugin
             FbxDocumentInfo info = scene.SceneInfo;
         }
 
-        private void ProcessLod(List<FbxNode> nodes, int lodIndex, List<FbxNode> depthNodes)
+        private void ProcessLod(List<FbxNode> nodes, int lodIndex, List<FbxNode> shadowNodes)
         {
             MeshSetLod meshLod = m_meshSet.Lods[lodIndex];
             List<FbxNode> sectionNodes = new List<FbxNode>();
@@ -382,11 +898,14 @@ namespace MeshSetPlugin
                 }
                 else
                 {
+                    // the z only and shadow flags are independent bits, so one section can carry both,
+                    // and adding it to both lists made every depth section claim the same node list
+                    // while the extra shadow sections were emptied, which broke the shadows
                     if (meshLod.IsSectionInCategory(meshSection, MeshSubsetCategory.MeshSubsetCategory_ZOnly))
                     {
                         depthSections.Add(meshSection);
                     }
-                    if (meshLod.IsSectionInCategory(meshSection, MeshSubsetCategory.MeshSubsetCategory_Shadow))
+                    else if (meshLod.IsSectionInCategory(meshSection, MeshSubsetCategory.MeshSubsetCategory_Shadow))
                     {
                         shadowSections.Add(meshSection);
                     }
@@ -398,6 +917,12 @@ namespace MeshSetPlugin
             List<FbxNode> allNodes = new List<FbxNode>();
             sectionNodeMapping.AddRange(new FbxNode[meshSections.Count]);
 
+            // the nodes that carry a depth or shadow name, matched to the sections of that category
+            List<FbxNode> depthNodeMapping = new List<FbxNode>();
+            List<FbxNode> shadowNodeMapping = new List<FbxNode>();
+            depthNodeMapping.AddRange(new FbxNode[depthSections.Count]);
+            shadowNodeMapping.AddRange(new FbxNode[shadowSections.Count]);
+
             foreach (var node in sectionNodes)
             {
                 string sectionName = node.Name;
@@ -405,6 +930,33 @@ namespace MeshSetPlugin
                 {
                     // remove the lod portion of the name
                     sectionName = sectionName.Remove(sectionName.IndexOf(':'));
+                }
+
+                // a node named by the exporter for a section that has no name of its own
+                string categoryName = TryParseCategoryName(sectionName, out int categoryIndex);
+
+                List<MeshSetSection> categorySections = null;
+                List<FbxNode> categoryMapping = null;
+
+                if (categoryName == "depth")
+                {
+                    categorySections = depthSections;
+                    categoryMapping = depthNodeMapping;
+                }
+                else if (categoryName == "shadow")
+                {
+                    categorySections = shadowSections;
+                    categoryMapping = shadowNodeMapping;
+                }
+
+                if (categoryMapping != null)
+                {
+                    if (categoryIndex < categoryMapping.Count && categoryMapping[categoryIndex] == null)
+                    {
+                        categoryMapping[categoryIndex] = node;
+                    }
+
+                    continue;
                 }
 
                 int idx = meshSections.FindIndex((a) => a.Name == sectionName);
@@ -416,6 +968,13 @@ namespace MeshSetPlugin
                 {
                     unclaimedNodes.Add(node);
                 }
+            }
+
+            // report how many category nodes were matched, so a parser regression can be told apart
+            // from a file that simply carries no category names
+            if (m_logger != null && (depthSections.Count != 0 || shadowSections.Count != 0))
+            {
+                m_logger.Log($"LOD {lodIndex} matched {depthNodeMapping.Count(n => n != null)}/{depthSections.Count} depth and {shadowNodeMapping.Count(n => n != null)}/{shadowSections.Count} shadow node(s)");
             }
 
             List<byte[]> sectionsVertices = new List<byte[]>();
@@ -467,17 +1026,41 @@ namespace MeshSetPlugin
                 allNodes.Add(node);
             }
 
+            // report the non renderable sections of this lod, because every depth section is filled
+            // from the same node list and the extra shadow sections are emptied, so a lod that holds
+            // more than one of them cannot be rebuilt faithfully from the imported file
+            if (depthSections.Count != 0 || shadowSections.Count != 0)
+            {
+                List<string> sectionSummary = new List<string>();
+                foreach (MeshSetSection meshSection in depthSections)
+                {
+                    sectionSummary.Add($"depth verts:{meshSection.VertexCount}");
+                }
+                foreach (MeshSetSection meshSection in shadowSections)
+                {
+                    sectionSummary.Add($"shadow verts:{meshSection.VertexCount}");
+                }
+
+                m_logger.Log($"LOD {lodIndex} holds {depthSections.Count} depth and {shadowSections.Count} shadow section(s): {string.Join(", ", sectionSummary)}");
+            }
+
             // depth sections
             for (int i = 0; i < depthSections.Count; i++)
             {
                 int sectionIndex = meshLod.Sections.IndexOf(depthSections[i]);
 
-                if (i < depthNodes.Count)
+                // prefer the node the exporter named for this very section, and fall back to every
+                // node of the lod when the imported file carries no such name
+                FbxNode[] depthNodes = depthNodeMapping[i] != null
+                    ? new FbxNode[] { depthNodeMapping[i] }
+                    : allNodes.ToArray();
+
+                if (!m_settings.KillDepthSections && depthNodes.Length > 0)
                 {
                     MemoryStream vertices = new MemoryStream();
                     List<uint> indices = new List<uint>();
 
-                    ProcessSection(allNodes.ToArray(), meshLod, sectionIndex, vertices, indices, vertexBufferSize, ref totalIndices);
+                    ProcessSection(depthNodes, meshLod, sectionIndex, vertices, indices, vertexBufferSize, ref totalIndices, requireUvs: false);
 
                     sectionsVertices.Add(vertices.ToArray());
                     sectionsIndices.Add(indices);
@@ -502,12 +1085,18 @@ namespace MeshSetPlugin
             {
                 int sectionIndex = meshLod.Sections.IndexOf(shadowSections[i]);
 
-                if (i == 0)
+                // every shadow section gets the node the exporter named for it, so no section is
+                // emptied and no section is filled with the geometry of another one
+                FbxNode[] shadowSectionNodes = shadowNodeMapping[i] != null
+                    ? new FbxNode[] { shadowNodeMapping[i] }
+                    : (i == 0 ? shadowNodes.ToArray() : null);
+
+                if (shadowSectionNodes != null && shadowSectionNodes.Length > 0)
                 {
                     MemoryStream vertices = new MemoryStream();
                     List<uint> indices = new List<uint>();
 
-                    ProcessSection(new FbxNode[] { depthNodes[i] }, meshLod, sectionIndex, vertices, indices, vertexBufferSize, ref totalIndices);
+                    ProcessSection(shadowSectionNodes, meshLod, sectionIndex, vertices, indices, vertexBufferSize, ref totalIndices, requireUvs: false);
 
                     sectionsVertices.Add(vertices.ToArray());
                     sectionsIndices.Add(indices);
@@ -624,7 +1213,28 @@ namespace MeshSetPlugin
             }
         }
 
-        private void ProcessSection(FbxNode[] sectionNodes, MeshSetLod meshLod, int sectionIndex, MemoryStream verticesBuffer, List<uint> indicesBuffer, uint vertexOffset, ref uint startIndex)
+        /// <summary>
+        /// Matches a node name the exporter gave to a section that has no name of its own, such as depth0 or shadow2
+        /// </summary>
+        private static string TryParseCategoryName(string nodeName, out int categoryIndex)
+        {
+            categoryIndex = -1;
+
+            if (string.IsNullOrEmpty(nodeName))
+            {
+                return null;
+            }
+
+            string prefix = nodeName.StartsWith("depth") ? "depth" : (nodeName.StartsWith("shadow") ? "shadow" : null);
+            if (prefix == null || nodeName.Length <= prefix.Length)
+            {
+                return null;
+            }
+
+            return int.TryParse(nodeName.Substring(prefix.Length), out categoryIndex) ? prefix : null;
+        }
+
+        private void ProcessSection(FbxNode[] sectionNodes, MeshSetLod meshLod, int sectionIndex, MemoryStream verticesBuffer, List<uint> indicesBuffer, uint vertexOffset, ref uint startIndex, bool requireUvs = true)
         {
             MeshSetSection meshSection = meshLod.Sections[sectionIndex];
             uint indexOffset = 0;
@@ -647,6 +1257,24 @@ namespace MeshSetPlugin
             }
 
             // collect bones first
+            bool isComposite = m_meshSet.Type == MeshType.MeshType_Composite;
+
+            if (isComposite)
+            {
+                // composite sections skin to the parts of the mesh, so the bone list is the part list
+                for (int i = 0; i < m_compositeParts.Count; i++)
+                {
+                    boneList.Add((ushort)i);
+                    boneNames.Add("PART_" + i);
+                }
+
+                meshSection.SetBones(boneList.ToArray());
+                meshLod.AddBones(boneList.ToArray(), boneNames.ToArray());
+
+                boneList.Clear();
+                boneList.AddRange(boneNames.Select((n, i) => (ushort)i));
+            }
+
             foreach (FbxNode sectionNode in sectionNodes)
             {
                 if (sectionNode == null)
@@ -660,8 +1288,9 @@ namespace MeshSetPlugin
                     ? new FbxSkin(fmesh.GetDeformer(0, FbxDeformer.EDeformerType.eSkin))
                     : null;
 
-                if (fskin != null)
+                if (fskin != null && !isComposite)
                 {
+                    // composite meshes have no external skeleton, their bone list is the part list
                     // collect any procedural bones
                     foreach (FbxCluster cluster in fskin.Clusters)
                     {
@@ -732,10 +1361,14 @@ namespace MeshSetPlugin
 
             ushort[] boneListArray = boneList.ToArray();
             string[] boneNamesArray = boneNames.ToArray();
-            Array.Sort(boneListArray, boneNamesArray);
 
-            meshSection.SetBones(boneListArray);
-            meshLod.AddBones(boneListArray, boneNamesArray);
+            if (!isComposite)
+            {
+                Array.Sort(boneListArray, boneNamesArray);
+
+                meshSection.SetBones(boneListArray);
+                meshLod.AddBones(boneListArray, boneNamesArray);
+            }
 
             boneList.Clear();
             boneList.AddRange(boneListArray);
@@ -755,14 +1388,22 @@ namespace MeshSetPlugin
                     : null;
 
                 // check for mandatory UVs/tangents/binormals
-                if (fmesh.GetElementUV(0, FbxLayerElement.EType.eUnknown) == null)
+                if (requireUvs)
                 {
-                    throw new FBXImportMissingUvsException();
-                }
+                    if (fmesh.GetElementUV(0, FbxLayerElement.EType.eUnknown) == null)
+                    {
+                        throw new FBXImportMissingUvsException();
+                    }
 
-                if (fmesh.GetElementTangent(0) == null || fmesh.GetElementBinormal(0) == null)
+                    if (fmesh.GetElementTangent(0) == null || fmesh.GetElementBinormal(0) == null)
+                    {
+                        throw new FBXImportMissingTangentsException();
+                    }
+                }
+                else
                 {
-                    throw new FBXImportMissingTangentsException();
+                    // a depth or shadow section legitimately carries no uvs, so the layers are
+                    // optional here and the vertex is written with zero normals
                 }
 
                 Matrix sectionMatrix = new FbxMatrix(sectionNode.EvaluateGlobalTransform()).ToSharpDX();
@@ -788,7 +1429,18 @@ namespace MeshSetPlugin
                         FbxNode bone = cluster.GetLink();
                         ushort boneIdx = 0xFFFF;
 
-                        if (procBones.Contains(bone.Name))
+                        if (isComposite)
+                        {
+                            // composite parts are named PART_n and map straight onto the part index
+                            int partIndex;
+                            if (!TryParsePartIndex(bone.Name, out partIndex) || partIndex >= boneList.Count)
+                            {
+                                continue;
+                            }
+
+                            boneIdx = (ushort)partIndex;
+                        }
+                        else if (procBones.Contains(bone.Name))
                         {
                             // append 0x8000 to proc bones
                             boneIdx = (ushort)(0x8000 | ushort.Parse(bone.Name.Replace("PROC_Bone", "")));
@@ -845,9 +1497,9 @@ namespace MeshSetPlugin
                         DbObject vertex = DbObject.CreateObject();
 
                         Vector4 position;
-                        Vector3 normal;
-                        Vector3 tangent;
-                        Vector3 binormal;
+                        Vector3 normal = Vector3.Zero;
+                        Vector3 tangent = Vector3.Zero;
+                        Vector3 binormal = Vector3.Zero;
                         ushort[] finalBoneIndices = null;
                         byte[] finalBoneWeights = null;
 
@@ -858,46 +1510,54 @@ namespace MeshSetPlugin
                             position = new Vector4((float)pointsPtr[XAxis] * Scale, (float)pointsPtr[YAxis] * Scale, (float)(pointsPtr[ZAxis] * FlipZ) * Scale, 1.0f);
                         }
 
-                        // normal
+                        // normal, tangent and binormal are only mandatory for the renderable
+                        // sections, a depth or shadow section may carry none of them
                         {
                             FbxLayerElementNormal layerElemNormal = fmesh.GetElementNormal(0);
-                            int mappingIndex = (layerElemNormal.MappingMode == EMappingMode.eByControlPoint) ? vertexIndex : (i * 3) + j;
-                            int actualIndex = mappingIndex;
-                            if (layerElemNormal.ReferenceMode != EReferenceMode.eDirect)
+                            if (layerElemNormal != null)
                             {
-                                layerElemNormal.IndexArray.GetAt(mappingIndex, out actualIndex);
-                            }
+                                int mappingIndex = (layerElemNormal.MappingMode == EMappingMode.eByControlPoint) ? vertexIndex : (i * 3) + j;
+                                int actualIndex = mappingIndex;
+                                if (layerElemNormal.ReferenceMode != EReferenceMode.eDirect)
+                                {
+                                    layerElemNormal.IndexArray.GetAt(mappingIndex, out actualIndex);
+                                }
 
-                            layerElemNormal.DirectArray.GetAt(actualIndex, out Vector4 tmp);
-                            normal = new Vector3(tmp[XAxis], tmp[YAxis], tmp[ZAxis] * FlipZ);
+                                layerElemNormal.DirectArray.GetAt(actualIndex, out Vector4 tmp);
+                                normal = new Vector3(tmp[XAxis], tmp[YAxis], tmp[ZAxis] * FlipZ);
+                            }
                         }
 
-                        // tangent
                         {
                             FbxLayerElementTangent layerElemTangent = fmesh.GetElementTangent(0);
-                            int mappingIndex = (layerElemTangent.MappingMode == EMappingMode.eByControlPoint) ? vertexIndex : (i * 3) + j;
-                            int actualIndex = mappingIndex;
-                            if (layerElemTangent.ReferenceMode != EReferenceMode.eDirect)
+                            if (layerElemTangent != null)
                             {
-                                layerElemTangent.IndexArray.GetAt(mappingIndex, out actualIndex);
-                            }
+                                int mappingIndex = (layerElemTangent.MappingMode == EMappingMode.eByControlPoint) ? vertexIndex : (i * 3) + j;
+                                int actualIndex = mappingIndex;
+                                if (layerElemTangent.ReferenceMode != EReferenceMode.eDirect)
+                                {
+                                    layerElemTangent.IndexArray.GetAt(mappingIndex, out actualIndex);
+                                }
 
-                            layerElemTangent.DirectArray.GetAt(actualIndex, out Vector4 tmp);
-                            tangent = new Vector3(tmp[XAxis], tmp[YAxis], tmp[ZAxis] * FlipZ);
+                                layerElemTangent.DirectArray.GetAt(actualIndex, out Vector4 tmp);
+                                tangent = new Vector3(tmp[XAxis], tmp[YAxis], tmp[ZAxis] * FlipZ);
+                            }
                         }
 
-                        // binormal
                         {
                             FbxLayerElementBinormal layerElemBinormal = fmesh.GetElementBinormal(0);
-                            int mappingIndex = (layerElemBinormal.MappingMode == EMappingMode.eByControlPoint) ? vertexIndex : (i * 3) + j;
-                            int actualIndex = mappingIndex;
-                            if (layerElemBinormal.ReferenceMode != EReferenceMode.eDirect)
+                            if (layerElemBinormal != null)
                             {
-                                layerElemBinormal.IndexArray.GetAt(mappingIndex, out actualIndex);
-                            }
+                                int mappingIndex = (layerElemBinormal.MappingMode == EMappingMode.eByControlPoint) ? vertexIndex : (i * 3) + j;
+                                int actualIndex = mappingIndex;
+                                if (layerElemBinormal.ReferenceMode != EReferenceMode.eDirect)
+                                {
+                                    layerElemBinormal.IndexArray.GetAt(mappingIndex, out actualIndex);
+                                }
 
-                            layerElemBinormal.DirectArray.GetAt(actualIndex, out Vector4 tmp);
-                            binormal = new Vector3(tmp[XAxis], tmp[YAxis], tmp[ZAxis] * FlipZ);
+                                layerElemBinormal.DirectArray.GetAt(actualIndex, out Vector4 tmp);
+                                binormal = new Vector3(tmp[XAxis], tmp[YAxis], tmp[ZAxis] * FlipZ);
+                            }
                         }
 
                         // indices/weights

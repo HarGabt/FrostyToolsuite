@@ -3,6 +3,7 @@ using Frosty.Core.Screens;
 using Frosty.Core.Viewport;
 using Frosty.Core.Windows;
 using FrostySdk;
+using FrostySdk.Interfaces;
 using FrostySdk.IO;
 using MeshSetPlugin.Fbx;
 using MeshSetPlugin.Resources;
@@ -27,10 +28,12 @@ namespace MeshSetPlugin
         private bool m_exportSingleLod = false;
         private bool m_exportNonRenderable = false;
         private FrostyTaskWindow m_task;
+        private ILogger m_logger;
 
-        public FBXExporter(FrostyTaskWindow inTask)
+        public FBXExporter(FrostyTaskWindow inTask, ILogger inLogger = null)
         {
             m_task = inTask;
+            m_logger = inLogger;
         }
 
         /// <summary>
@@ -120,6 +123,20 @@ namespace MeshSetPlugin
                 // move composite parts
                 if (meshSets[0].Type == MeshType.MeshType_Composite)
                 {
+                    // report how many parts each lod carries, because the bone nodes are created
+                    // for lod0 only and a mismatch would make the other lods reference parts that
+                    // do not exist in the fbx
+                    if (m_logger != null)
+                    {
+                        List<string> partSummary = new List<string>();
+                        for (int i = 0; i < meshSets[0].Lods.Count; i++)
+                        {
+                            partSummary.Add($"lod{i}:{meshSets[0].Lods[i].PartTransforms.Count}");
+                        }
+
+                        m_logger.Log($"Mesh has {meshSets[0].Lods[0].PartTransforms.Count} parts in lod0 ({string.Join(", ", partSummary)})");
+                    }
+
                     MeshSetLod lod = meshSets[0].Lods[0];
                     for (int i = 0; i < lod.PartTransforms.Count; i++)
                     {
@@ -474,6 +491,12 @@ namespace MeshSetPlugin
 
             using (NativeReader reader = new NativeReader(chunkStream))
             {
+                // the counter is per lod, so every lod numbers its own depth and shadow sections
+                Dictionary<string, int> unnamedSectionCount = new Dictionary<string, int>();
+                unnamedSectionCount["depth"] = 0;
+                unnamedSectionCount["shadow"] = 0;
+                unnamedSectionCount["unnamed"] = 0;
+
                 foreach (MeshSetSection section in lod.Sections)
                 {
                     if (!lod.IsSectionRenderable(section) && !m_exportNonRenderable)
@@ -483,10 +506,37 @@ namespace MeshSetPlugin
 
                     m_task.Update(progress: (m_currentProgress++ / (double)m_totalExportCount) * 100.0);
 
+                    // a section without normals or uvs in its geometry declaration cannot produce
+                    // the matching fbx layers, which makes the import reject it, so report it here
+                    if (m_logger != null && section.GeometryDeclDesc.Length != 0)
+                    {
+                        List<string> usages = new List<string>();
+                        foreach (GeometryDeclarationDesc.Element elem in section.GeometryDeclDesc[0].Elements)
+                        {
+                            usages.Add(elem.Usage.ToString());
+                        }
+
+                        m_logger.Log($"Exporting section '{section.Name}' of LOD {lod.ShortName} (renderable: {lod.IsSectionRenderable(section)}, verts: {section.VertexCount}) usages: {string.Join(", ", usages)}");
+                    }
+
                     FbxNode actor = FBXExportSubObject(scene, section, lod.VertexBufferSize, indexSize, reader);
                     if (m_flattenHierarchy)
                     {
-                        actor.Name = $"{section.Name}:lod.00{lod.ShortName.Last()}";
+                        // a section without a name would export as an equally empty node name, which
+                        // destroys the node to section link the import relies on, so the depth and
+                        // shadow sections are named by their category and order instead
+                        string sectionName = section.Name;
+                        if (sectionName == "")
+                        {
+                            string category = lod.IsSectionInCategory(section, MeshSubsetCategory.MeshSubsetCategory_ZOnly)
+                                ? "depth"
+                                : (lod.IsSectionInCategory(section, MeshSubsetCategory.MeshSubsetCategory_Shadow) ? "shadow" : "unnamed");
+
+                            sectionName = $"{category}{unnamedSectionCount[category]}";
+                            unnamedSectionCount[category]++;
+                        }
+
+                        actor.Name = $"{sectionName}:lod.00{lod.ShortName.Last()}";
                     }
 
                     meshNode.AddChild(actor);

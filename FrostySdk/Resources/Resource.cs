@@ -20,7 +20,9 @@ namespace FrostySdk.Resources
 
         public virtual void Read(NativeReader reader, AssetManager am, ResAssetEntry entry, ModifiedResource modifiedData)
         {
-            resMeta = entry.ResMeta;
+            // copy resMeta to avoid sharing the array between multiple Resource instances
+            // SaveBytes() modifies resMeta in place, which would corrupt other instances
+            resMeta = (byte[])entry.ResMeta.Clone();
             resRid = entry.ResRid;
 
         }

@@ -1834,9 +1834,15 @@ namespace MeshSetPlugin.Resources
                         meshContainer.WriteRelocPtr("PARTTRANSFORM", m_partTransforms, writer);
                     }
                 }
-                if (m_partIndices.Count != 0)
+                else if (m_partIndices.Count != 0)
                 {
                     meshContainer.WriteRelocPtr("PARTINDICES", m_partIndices, writer);
+                }
+                else
+                {
+                    // the new part bone layout always reads a part indices offset for composite
+                    // meshes, so it has to be written even when there is no data behind it
+                    writer.Write((long)0);
                 }
             }
             writer.WritePadding(16);
@@ -1964,6 +1970,10 @@ namespace MeshSetPlugin.Resources
 
         private uint m_bonePartCount;
         private uint m_boneCount;
+
+        /// <summary>Number of composite parts (rigid pieces) stored in the mesh.</summary>
+        public uint BonePartCount { get => m_bonePartCount; set => m_bonePartCount = value; }
+
         private List<ushort> m_boneIndices = new List<ushort>();
         private List<LinearTransform> m_boneTransforms = new List<LinearTransform>();
         private List<AxisAlignedBox> m_boneBoundingBoxes = new List<AxisAlignedBox>();
@@ -2375,15 +2385,17 @@ namespace MeshSetPlugin.Resources
                 return false;
             }
 
+            // only skip the transforms when every single part sits at the identity, a part at the
+            // origin is normal and must not discard the transforms of the remaining parts
             foreach (var lt in partTransformList)
             {
-                if (lt == nt)
+                if (lt != nt)
                 {
-                    return false;
+                    return true;
                 }
             }
 
-            return true;
+            return false;
         }
 
         private void PreProcess(MeshContainer meshContainer)
