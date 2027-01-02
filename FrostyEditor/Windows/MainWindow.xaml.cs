@@ -434,7 +434,7 @@ namespace FrostyEditor.Windows
             FrostyModExecutor executor = new FrostyModExecutor();
 
             // Set pack
-            App.SelectedPack = "Editor";
+            App.SelectedPack = "Editor_107";
 
             try
             {
